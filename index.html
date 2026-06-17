@@ -375,6 +375,7 @@
           <li><a href="#development">开发运行</a></li>
           <li><a href="#build">打包编译</a></li>
           <li><a href="#validation">验证测试</a></li>
+          <li><a href="#i18n">多语言支持</a></li>
           <li><a href="#security">安全说明</a></li>
         </ul>
       </aside>
@@ -819,6 +820,255 @@ cargo test --manifest-path src-tauri\Cargo.toml</code></pre>
             <li>拖动搜索页非交互区域后，进入设置再返回搜索页，窗口应恢复到原搜索位置。</li>
             <li>配置真实 AI 服务后的翻译、总结、解释、流式输出和取消。</li>
           </ul>
+        </section>
+
+        <section class="section" id="i18n">
+          <h2>多语言支持</h2>
+
+          <h3>用户自定义翻译</h3>
+          <p>
+            Easy Launcher 支持运行时动态加载语言文件，用户可以直接编辑 JSON 文件来自定义翻译，无需重新编译应用。
+          </p>
+
+          <div class="doc-block">
+            <h3>语言文件位置</h3>
+            <p><strong>Windows</strong>:</p>
+            <pre><code>%APPDATA%\com.easylauncher.desktop\locales\
+├── zh-CN.json  (中文)
+└── en-US.json  (英文)</code></pre>
+
+            <p><strong>快速访问</strong>:</p>
+            <ol>
+              <li>按 <code>Win + R</code> 打开运行对话框</li>
+              <li>输入 <code>%APPDATA%\com.easylauncher.desktop\locales</code></li>
+              <li>按回车</li>
+            </ol>
+          </div>
+
+          <h3>如何自定义翻译</h3>
+          <ol>
+            <li><strong>找到语言文件</strong>：打开上述目录，选择要修改的语言文件</li>
+            <li><strong>用文本编辑器打开</strong>：推荐使用 Notepad++、VS Code 或 Sublime Text（不推荐 Windows 记事本）</li>
+            <li><strong>编辑翻译内容</strong>：
+              <pre><code>{
+  "设置": "Settings",
+  "搜索": "Search",
+  "关闭": "Close"
+}</code></pre>
+            </li>
+            <li><strong>保存文件</strong>：确保编码为 UTF-8，JSON 格式正确</li>
+            <li><strong>重启应用</strong>：修改的翻译会立即生效</li>
+          </ol>
+
+          <div class="doc-block">
+            <h3>加载优先级</h3>
+            <ul>
+              <li><strong>AppData 目录</strong>（用户自定义）← 优先使用</li>
+              <li><strong>Resource 目录</strong>（内置备份）← AppData 不存在时使用</li>
+              <li><strong>空对象</strong>（容错机制）← 避免应用崩溃</li>
+            </ul>
+          </div>
+
+          <h3>注意事项</h3>
+
+          <div class="notice">
+            <strong>JSON 格式规范</strong>
+            <p>✅ 正确：</p>
+            <pre><code>{
+  "设置": "Settings",
+  "搜索": "Search"
+}</code></pre>
+            <p>❌ 错误（最后一行多了逗号）：</p>
+            <pre><code>{
+  "设置": "Settings",
+  "搜索": "Search",
+}</code></pre>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th>问题</th>
+                <th>解决方案</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>修改后没有生效</td>
+                <td>
+                  1. 检查 JSON 格式是否正确<br>
+                  2. 确保文件编码为 UTF-8<br>
+                  3. 完全关闭应用后重新打开
+                </td>
+              </tr>
+              <tr>
+                <td>应用显示空白或乱码</td>
+                <td>
+                  1. 使用 <a href="https://jsonlint.com/" target="_blank">JSONLint</a> 验证 JSON 格式<br>
+                  2. 删除修改的 JSON 文件，应用会自动恢复默认
+                </td>
+              </tr>
+              <tr>
+                <td>如何恢复默认翻译</td>
+                <td>
+                  删除 <code>%APPDATA%\com.easylauncher.desktop\locales\</code> 中的 JSON 文件，重启应用会自动恢复
+                </td>
+              </tr>
+              <tr>
+                <td>编码问题</td>
+                <td>
+                  必须使用 UTF-8 编码。Windows 记事本默认使用 ANSI，会导致中文乱码，请使用 Notepad++ 或 VS Code
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="doc-block">
+            <h3>插值变量</h3>
+            <p>某些翻译包含变量（用 <code>{{变量名}}</code> 表示）：</p>
+            <pre><code>{
+  "sqlite_已初始化_path": "SQLite initialized: {{path}}"
+}</code></pre>
+            <ul>
+              <li><code>{{path}}</code> 会在运行时被实际路径替换</li>
+              <li><strong>不要删除</strong> <code>{{...}}</code> 变量，否则信息显示不完整</li>
+              <li>可以调整文本内容，但必须保留变量</li>
+            </ul>
+          </div>
+
+          <h3>开发者使用 i18n</h3>
+
+          <div class="doc-block">
+            <h4>基本用法</h4>
+            <pre><code>import { useTranslation } from 'react-i18next';
+
+function MyComponent() {
+  const { t } = useTranslation();
+
+  // 旧代码（硬编码中文）:
+  // return &lt;button&gt;设置&lt;/button&gt;;
+
+  // 新代码（使用 i18n）:
+  return &lt;button&gt;{t('设置')}&lt;/button&gt;;
+}</code></pre>
+          </div>
+
+          <div class="doc-block">
+            <h4>带插值的文本</h4>
+            <pre><code>function UserGreeting({ name }: { name: string }) {
+  const { t } = useTranslation();
+
+  // locale 文件中添加：
+  // zh-CN.json: "welcome_user": "欢迎，{{name}}！"
+  // en-US.json: "welcome_user": "Welcome, {{name}}!"
+
+  return &lt;div&gt;{t('welcome_user', { name })}&lt;/div&gt;;
+}</code></pre>
+          </div>
+
+          <div class="doc-block">
+            <h4>切换语言</h4>
+            <pre><code>function LanguageSwitcher() {
+  const { i18n } = useTranslation();
+
+  const changeLanguage = (lng: 'zh-CN' | 'en-US') => {
+    i18n.changeLanguage(lng);
+    // 可选：保存到 localStorage
+    localStorage.setItem('language', lng);
+  };
+
+  return (
+    &lt;div&gt;
+      &lt;button onClick={() => changeLanguage('zh-CN')}&gt;中文&lt;/button&gt;
+      &lt;button onClick={() => changeLanguage('en-US')}&gt;English&lt;/button&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+          </div>
+
+          <div class="doc-block">
+            <h4>在非组件代码中使用</h4>
+            <pre><code>import i18n from './i18n';
+
+function showNotification() {
+  // 可以直接使用 i18n.t()
+  const message = i18n.t('notification_success');
+  alert(message);
+}</code></pre>
+          </div>
+
+          <h3>迁移检查清单</h3>
+          <p>对于需要迁移到 i18n 的组件：</p>
+          <ol>
+            <li><strong>添加 hook</strong>：在组件顶部添加 <code>const { t } = useTranslation();</code></li>
+            <li><strong>查找中文字面量</strong>：
+              <ul>
+                <li>JSX 中的文本: <code>&lt;div&gt;设置&lt;/div&gt;</code></li>
+                <li>字符串属性: <code>placeholder="搜索..."</code></li>
+                <li>aria 标签: <code>aria-label="关闭"</code></li>
+              </ul>
+            </li>
+            <li><strong>生成或查找 key</strong>：检查 <code>zh-CN.json</code> 中是否已有对应的翻译</li>
+            <li><strong>替换为 t() 调用</strong>：
+              <ul>
+                <li><code>&lt;div&gt;设置&lt;/div&gt;</code> → <code>&lt;div&gt;{t('设置')}&lt;/div&gt;</code></li>
+                <li><code>placeholder="搜索..."</code> → <code>placeholder={t('搜索')}</code></li>
+                <li><code>aria-label="关闭"</code> → <code>aria-label={t('关闭')}</code></li>
+              </ul>
+            </li>
+            <li><strong>处理插值</strong>：
+              <ul>
+                <li>旧: <code>`欢迎，${name}！`</code></li>
+                <li>新: <code>t('welcome_user', { name })</code></li>
+                <li>locale: <code>"welcome_user": "欢迎，{{name}}！"</code></li>
+              </ul>
+            </li>
+            <li><strong>测试</strong>：
+              <ul>
+                <li>切换到中文，验证文本显示正确</li>
+                <li>切换到英文，验证翻译正确</li>
+                <li>检查是否有遗漏的硬编码文本</li>
+              </ul>
+            </li>
+          </ol>
+
+          <h3>技术实现</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>组件</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>src/i18n/index.ts</code></td>
+                <td>i18n 初始化和配置，异步加载语言文件</td>
+              </tr>
+              <tr>
+                <td><code>src/i18n/locale-manager.ts</code></td>
+                <td>语言文件管理，首次启动时复制文件到 AppData</td>
+              </tr>
+              <tr>
+                <td><code>src/i18n/locales/*.json</code></td>
+                <td>内置语言文件，打包时复制到 Resource 目录</td>
+              </tr>
+              <tr>
+                <td><code>src/i18n/types.ts</code></td>
+                <td>TypeScript 类型定义，提供类型安全</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="doc-block">
+            <h4>工作流程</h4>
+            <ol>
+              <li><strong>首次启动</strong>：将内置的 locale 文件复制到 AppData 目录</li>
+              <li><strong>加载语言</strong>：优先从 AppData 读取，如果不存在则使用 Resource 备份</li>
+              <li><strong>用户修改</strong>：用户可以编辑 AppData 中的 JSON 文件</li>
+              <li><strong>重启生效</strong>：重启应用后，修改的翻译立即生效</li>
+            </ol>
+          </div>
         </section>
 
         <section class="section" id="security">
