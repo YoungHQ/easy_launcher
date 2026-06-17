@@ -26,6 +26,12 @@ pub fn build_pinyin_index(text: &str) -> PinyinIndex {
 }
 
 pub fn pinyin_matches(query: &str, text: &str) -> bool {
+    pinyin_index_matches(query, &build_pinyin_index(text))
+}
+
+/// 与 [`pinyin_matches`] 等价，但接受预构造的索引，避免每次按键对同一文本反复
+/// 调用 [`build_pinyin_index`]（app 搜索过滤阶段会扫描全部条目）。
+pub fn pinyin_index_matches(query: &str, index: &PinyinIndex) -> bool {
     let query = normalize_pinyin_query(query);
     if query.is_empty()
         || !query
@@ -35,7 +41,6 @@ pub fn pinyin_matches(query: &str, text: &str) -> bool {
         return false;
     }
 
-    let index = build_pinyin_index(text);
     index.full.contains(&query) || index.initials.contains(&query)
 }
 

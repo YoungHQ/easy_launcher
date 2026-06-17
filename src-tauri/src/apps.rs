@@ -1,10 +1,11 @@
+use crate::pinyin_search::{build_pinyin_index, PinyinIndex};
 use crate::process::hidden_command;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,7 @@ const APP_SCAN_CACHE_TTL: Duration = Duration::from_secs(300);
 
 struct AppScanCache {
     scanned_at: Instant,
-    apps: Vec<AppEntry>,
+    apps: Arc<[SearchableAppEntry]>,
     refresh_in_progress: bool,
 }
 
@@ -31,15 +32,73 @@ pub struct AppEntry {
     pub aliases: Vec<String>,
 }
 
-pub fn scan_apps() -> Vec<AppEntry> {
+/// 在 app 扫描缓存里随条目一起预计算的搜索字段，避免每次按键对每个 app 重复做
+/// `to_lowercase` 和 `build_pinyin_index`（过滤阶段会扫描全部条目）。`aliases`
+/// 在扫描时已是小写归一化形式，无需再存。
+pub struct SearchableAppEntry {
+    pub entry: AppEntry,
+    /// `name` 的小写形式。
+    pub name_lower: String,
+    /// `path` 的小写形式。
+    pub path_lower: String,
+    /// `name` 去掉非字母数字后的小写紧凑形式（对应 `compact_query(name)`），空则为 None。
+    pub name_compact: Option<String>,
+    /// `name` 的拼音索引（全拼 + 首字母）。
+    pub name_pinyin: PinyinIndex,
+    /// `path` 的拼音索引。
+    pub path_pinyin: PinyinIndex,
+}
+
+impl SearchableAppEntry {
+    pub(crate) fn from_entry(entry: AppEntry) -> Self {
+        let name_lower = entry.name.to_lowercase();
+        let path_lower = entry.path.to_lowercase();
+        let name_compact = compact_lowercase(&entry.name);
+        let name_pinyin = build_pinyin_index(&entry.name);
+        let path_pinyin = build_pinyin_index(&entry.path);
+
+        Self {
+            entry,
+            name_lower,
+            path_lower,
+            name_compact,
+            name_pinyin,
+            path_pinyin,
+        }
+    }
+}
+
+/// 与 `search::compact_query` 同语义：保留字母数字并转小写，空则 None。
+/// 预计算 `name_compact` 用，避免引入跨模块依赖。
+fn compact_lowercase(text: &str) -> Option<String> {
+    let compact = text
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .flat_map(|character| character.to_lowercase())
+        .collect::<String>();
+
+    if compact.is_empty() {
+        None
+    } else {
+        Some(compact)
+    }
+}
+
+fn build_searchable_entries(apps: Vec<AppEntry>) -> Arc<[SearchableAppEntry]> {
+    apps.into_iter()
+        .map(SearchableAppEntry::from_entry)
+        .collect()
+}
+
+pub fn scan_apps() -> Arc<[SearchableAppEntry]> {
     let cache = APP_SCAN_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(mut cached) = cache.lock() {
         if let Some(snapshot) = cached.as_ref() {
             if snapshot.scanned_at.elapsed() < APP_SCAN_CACHE_TTL {
-                return snapshot.apps.clone();
+                return Arc::clone(&snapshot.apps);
             }
 
-            let apps = snapshot.apps.clone();
+            let apps = Arc::clone(&snapshot.apps);
             if !snapshot.refresh_in_progress {
                 if let Some(snapshot) = cached.as_mut() {
                     snapshot.refresh_in_progress = true;
@@ -51,14 +110,14 @@ pub fn scan_apps() -> Vec<AppEntry> {
 
         *cached = Some(AppScanCache {
             scanned_at: Instant::now() - APP_SCAN_CACHE_TTL,
-            apps: Vec::new(),
+            apps: build_searchable_entries(Vec::new()),
             refresh_in_progress: true,
         });
         spawn_app_scan_refresh();
-        return Vec::new();
+        return build_searchable_entries(Vec::new());
     }
 
-    scan_apps_uncached()
+    build_searchable_entries(scan_apps_uncached())
 }
 
 pub fn warm_app_scan_cache() {
@@ -90,7 +149,7 @@ pub fn warm_app_scan_cache() {
 
 fn spawn_app_scan_refresh() {
     thread::spawn(|| {
-        let apps = scan_apps_uncached();
+        let apps = build_searchable_entries(scan_apps_uncached());
         let cache = APP_SCAN_CACHE.get_or_init(|| Mutex::new(None));
         if let Ok(mut cached) = cache.lock() {
             *cached = Some(AppScanCache {
@@ -108,7 +167,7 @@ pub fn replace_app_scan_cache_for_test(apps: Vec<AppEntry>, scanned_at: Instant)
     if let Ok(mut cached) = cache.lock() {
         *cached = Some(AppScanCache {
             scanned_at,
-            apps,
+            apps: build_searchable_entries(apps),
             refresh_in_progress: false,
         });
     }
@@ -215,12 +274,8 @@ pub fn path_roots() -> Vec<PathBuf> {
 }
 
 pub fn launch_app(path: &str) -> Result<(), String> {
-    hidden_command("cmd")
-        .args(["/C", "start", "", path])
-        .spawn()
-        .map_err(|error| format!("启动失败：{error}"))?;
-
-    Ok(())
+    // 整串作为 lpFile 交给系统默认动作打开，不经 cmd 解释（path 来自磁盘扫描索引）。
+    crate::launch::open_path_or_url(path)
 }
 
 fn collect_shortcut_files(
@@ -711,7 +766,7 @@ mod tests {
         let apps = scan_apps();
 
         assert_eq!(apps.len(), 1);
-        assert_eq!(apps[0].id, "app:cached");
+        assert_eq!(apps[0].entry.id, "app:cached");
     }
 
     #[test]

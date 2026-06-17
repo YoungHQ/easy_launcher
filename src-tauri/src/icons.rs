@@ -547,6 +547,17 @@ fn save_hicon_png(
 
     const PNG_ENCODER_CLSID: GUID = GUID::from_u128(0x557cf406_1a04_11d3_9a73_0000f81ef32e);
 
+    // RAII guard：持有 GDI+ token，Drop 时调用 GdiplusShutdown，保证每条退出路径
+    // 都恰好关闭一次，避免早返回漏掉 Shutdown（泄漏）或多次 Shutdown（双重释放）。
+    struct GdiplusToken(usize);
+    impl Drop for GdiplusToken {
+        fn drop(&mut self) {
+            // SAFETY: self.0 是配套 GdiplusStartup 成功返回的有效 token，且整个生命周期内
+            // 只在此处 Shutdown 一次（guard 被 move/drop 后不再使用）。
+            unsafe { GdiplusShutdown(self.0) };
+        }
+    }
+
     let input = GdiplusStartupInput {
         GdiplusVersion: 1,
         DebugEventCallback: 0,
@@ -554,19 +565,26 @@ fn save_hicon_png(
         SuppressExternalCodecs: true.into(),
     };
     let mut token = 0usize;
+    // SAFETY: token / input 均为本栈上的有效可写/只读引用，第三个参数传 null 表示不需要
+    // 输出参数；调用失败时未获得 token，直接返回、不进入 guard。
     if unsafe { GdiplusStartup(&mut token, &input, null_mut()) } != GdiPlusOk {
         return false;
     }
+    // 自此 token 有效，交给 guard 托管 Shutdown；后续任何返回路径都会触发关闭。
+    let _gdiplus = GdiplusToken(token);
 
     let mut bitmap: *mut GpBitmap = null_mut();
+    // SAFETY: hicon 由调用方保证有效（来自 SHGetFileInfo，尚未 DestroyIcon）；bitmap 是
+    // 本栈上的可写输出指针。失败时 bitmap 仍为 null，不会被后续 Dispose。
     let created = unsafe { GdipCreateBitmapFromHICON(hicon, &mut bitmap) } == GdiPlusOk;
     if !created || bitmap.is_null() {
-        unsafe { GdiplusShutdown(token) };
         return false;
     }
 
     let image = bitmap.cast::<GpImage>();
     let wide_output = wide_path(output_path);
+    // SAFETY: image 指向上一步成功创建的 GDI+ 位图；wide_output 是以 NUL 结尾、生命周期
+    // 覆盖整个调用的 UTF-16 缓冲区；CLSID 为常量 PNG 编码器；末参数 null 表示无编码参数。
     let saved = unsafe {
         GdipSaveImageToFile(
             image,
@@ -575,8 +593,9 @@ fn save_hicon_png(
             null_mut(),
         )
     } == GdiPlusOk;
+    // SAFETY: image 是本函数创建、尚未释放的有效 GDI+ 位图句柄，此处恰好释放一次，之后不再使用。
     let _ = unsafe { GdipDisposeImage(image) };
-    unsafe { GdiplusShutdown(token) };
+    // GdiplusShutdown 由 _gdiplus guard 在函数返回时统一调用。
 
     if !saved {
         let _ = fs::remove_file(output_path);

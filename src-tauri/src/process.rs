@@ -13,3 +13,17 @@ pub fn hidden_command(program: &str) -> Command {
 
     command
 }
+
+pub fn new_console_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+
+        const CREATE_NEW_CONSOLE: u32 = 0x00000010;
+        command.creation_flags(CREATE_NEW_CONSOLE);
+    }
+
+    command
+}

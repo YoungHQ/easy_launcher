@@ -112,19 +112,6 @@ button {
   box-shadow: none;
 }
 
-.selectionPage {
-  width: min(520px, 100%);
-  grid-template-rows: minmax(0, 1fr);
-  height: auto;
-  min-height: 0;
-  padding: 0;
-  overflow: visible;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
 .searchLine {
   position: relative;
   min-height: 54px;
@@ -204,6 +191,9 @@ button {
 
 .actionStatus {
   min-height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 5px 14px 6px;
   border-bottom: 1px solid var(--border-ink-soft);
   background: var(--color-surface-subtle);
@@ -213,6 +203,38 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.actionStatus > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actionStatusActions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.actionStatusActions button {
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--border-ink);
+  border-radius: 5px;
+  background: var(--color-panel);
+  color: var(--color-accent);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.actionStatusActions button:hover,
+.actionStatusActions button:focus-visible {
+  border-color: rgba(99, 139, 195, 0.38);
+  background: var(--color-accent-soft);
+  outline: 0;
 }
 
 .todoDraftPanel {
@@ -348,6 +370,123 @@ button {
   line-height: 1;
 }
 
+.settingsNavQuick {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.settingsNavSearch {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.settingsNavSearch span {
+  padding: 0 2px;
+  color: var(--color-muted-text);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.settingsNavSearch input {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  border: 1px solid var(--border-ink);
+  border-radius: 6px;
+  background: var(--color-panel);
+  color: var(--color-text);
+  padding: 0 8px;
+  font-size: 12px;
+  outline: 0;
+}
+
+.settingsNavSearch input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--ring-accent);
+}
+
+.settingsNavSearchResults {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.settingsNavSearchResults button,
+.settingsNavSearchEmpty {
+  min-width: 0;
+  min-height: 38px;
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-ink-soft);
+  border-radius: 6px;
+  background: var(--color-panel);
+  color: var(--color-text);
+  text-align: left;
+}
+
+.settingsNavSearchResults button:hover,
+.settingsNavSearchResults button:focus-visible {
+  border-color: rgba(99, 139, 195, 0.38);
+  background: var(--color-accent-soft);
+  outline: 0;
+}
+
+.settingsNavSearchResults strong,
+.settingsNavCarryIn strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settingsNavSearchResults small,
+.settingsNavSearchEmpty {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted-text);
+  font-size: 11px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settingsNavCarryIn {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px dashed var(--border-ink);
+  border-radius: 6px;
+  background: var(--color-panel);
+}
+
+.settingsNavCarryIn.valid {
+  border-color: rgba(99, 139, 195, 0.38);
+  background: var(--color-accent-soft);
+}
+
+.settingsNavCarryIn span {
+  overflow: hidden;
+  color: var(--color-muted-text);
+  font-size: 10px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settingsNavCarryIn strong {
+  color: var(--color-accent);
+}
+
 .settingsNav {
   display: grid;
   align-content: start;
@@ -432,6 +571,20 @@ button {
   padding: 14px 16px;
 }
 
+.settingsFocusHighlight {
+  outline: 2px solid rgba(99, 139, 195, 0.58);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--ring-accent);
+}
+
+input.settingsFocusHighlight,
+textarea.settingsFocusHighlight,
+.pathInput.settingsFocusHighlight,
+.numericStepper.settingsFocusHighlight,
+.shortcutRecorder input.settingsFocusHighlight {
+  background: var(--color-accent-soft);
+}
+
 .settingsHeader {
   display: grid;
   gap: 3px;
@@ -453,6 +606,40 @@ button {
   white-space: nowrap;
 }
 
+.settingsHeader.compact {
+  min-width: 0;
+}
+
+.settingsHeader.collapsibleHeader {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.settingsHeaderText {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.advancedToggle {
+  min-width: 54px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-muted-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.advancedToggle:hover,
+.advancedToggle:focus-visible {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  outline: 0;
+}
+
 .settingRow,
 .aiConfigLine {
   min-height: 30px;
@@ -465,6 +652,13 @@ button {
   grid-template-columns: var(--settings-label-width) minmax(0, 1fr) auto;
 }
 
+.shortcutRecorderRow {
+  grid-template-columns: var(--settings-label-width) minmax(0, 1fr);
+}
+
+.pathInputRow {
+  grid-template-columns: minmax(0, 1fr);
+}
 
 .configIoRow {
   grid-template-columns: var(--settings-label-width) minmax(0, 1fr) auto auto;
@@ -495,10 +689,6 @@ button {
   color: var(--color-text);
 }
 
-.startupRow {
-  grid-template-columns: var(--settings-label-width) minmax(0, 1fr);
-}
-
 .settingButtonRow {
   grid-template-columns: var(--settings-label-width) minmax(0, 160px) minmax(0, 160px);
 }
@@ -520,20 +710,96 @@ button {
   flex: 1 1 128px;
 }
 
+.settingsActionGroup {
+  min-width: 0;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sourceToggles .settingsActionGroup {
+  width: 100%;
+}
+
+.settingsActionMore {
+  position: relative;
+  display: inline-flex;
+}
+
+.sourceToggles .settingsActionMore,
+.sourceToggles .settingsActionMore > button {
+  width: 100%;
+}
+
+.settingsActionMenu {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  z-index: 6;
+  width: 148px;
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-background);
+  box-shadow:
+    0 10px 24px rgba(41, 57, 74, 0.16),
+    0 2px 7px var(--border-ink-soft);
+  animation: pathInputMenuDrop 110ms ease-out;
+}
+
+.settingRow .settingsActionMenu button,
+.editorActions .settingsActionMenu button,
+.sourceToggles .settingsActionMenu button {
+  width: 100%;
+  min-height: 28px;
+  justify-content: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  padding: 0 8px;
+  text-align: left;
+}
+
+.settingRow .settingsActionMenu button:hover:not(:disabled),
+.settingRow .settingsActionMenu button:focus-visible:not(:disabled),
+.editorActions .settingsActionMenu button:hover:not(:disabled),
+.editorActions .settingsActionMenu button:focus-visible:not(:disabled),
+.sourceToggles .settingsActionMenu button:hover:not(:disabled),
+.sourceToggles .settingsActionMenu button:focus-visible:not(:disabled) {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  outline: 0;
+}
+
+.settingRow .settingsActionMenu button:disabled,
+.editorActions .settingsActionMenu button:disabled,
+.sourceToggles .settingsActionMenu button:disabled {
+  opacity: 0.46;
+}
+
+.settingsActionMenu button.dangerButton,
+.settingsActionMenu button.dangerToggle {
+  color: var(--color-danger);
+}
+
+.settingsActionMenu button.dangerButton:hover:not(:disabled),
+.settingsActionMenu button.dangerButton:focus-visible:not(:disabled),
+.settingsActionMenu button.dangerToggle:hover:not(:disabled),
+.settingsActionMenu button.dangerToggle:focus-visible:not(:disabled) {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
 .aiConfigLine {
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 0.8fr) auto;
 }
 
-.aiCredentialLine {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-}
-
-.aiModelLine {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) auto;
-}
 
 .aiAssistantMetaLine {
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.6fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .aiProviderLine {
@@ -557,7 +823,10 @@ button {
 .aiConfigLine input,
 .aiConfigLine select,
 .customCommandEditor input,
+.customCommandEditor select,
+.customCommandEditor textarea,
 .phraseEditor input,
+.phraseEditor textarea,
 .exclusionEditor input {
   width: 100%;
   min-width: 0;
@@ -571,11 +840,23 @@ button {
   outline: 0;
 }
 
+.customCommandEditor textarea,
+.phraseEditor textarea {
+  min-height: 64px;
+  height: auto;
+  padding: 6px 8px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
 .settingRow input:focus,
 .aiConfigLine input:focus,
 .aiConfigLine select:focus,
 .customCommandEditor input:focus,
+.customCommandEditor select:focus,
+.customCommandEditor textarea:focus,
 .phraseEditor input:focus,
+.phraseEditor textarea:focus,
 .exclusionEditor input:focus {
   border-color: var(--ring-accent);
 }
@@ -677,8 +958,284 @@ button {
 .aiSecretInput {
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 6px;
+}
+
+.aiProviderActions {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aiProviderActions button {
+  white-space: nowrap;
+}
+
+.aiProviderMoreActions {
+  position: relative;
+  display: inline-flex;
+}
+
+.aiProviderActionMenu {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  z-index: 6;
+  width: 92px;
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-background);
+  box-shadow:
+    0 10px 24px rgba(41, 57, 74, 0.16),
+    0 2px 7px var(--border-ink-soft);
+  animation: pathInputMenuDrop 110ms ease-out;
+}
+
+.aiConfigLine .aiProviderActionMenu button {
+  width: 100%;
+  min-height: 28px;
+  justify-content: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  padding: 0 8px;
+  text-align: left;
+}
+
+.aiConfigLine .aiProviderActionMenu button:hover,
+.aiConfigLine .aiProviderActionMenu button:focus-visible {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  outline: 0;
+}
+
+.aiProviderSetupFlow {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.aiProviderSetupSteps {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(92px, 1fr));
+  gap: 6px;
+}
+
+.aiProviderSetupStep {
+  min-width: 0;
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  padding: 6px 7px;
+  border: 1px solid var(--border-ink-soft);
+  border-radius: 6px;
+  background: var(--color-panel);
+}
+
+.aiProviderSetupStep.done {
+  border-color: rgba(99, 139, 195, 0.28);
+  background: var(--color-accent-soft);
+}
+
+.aiProviderSetupStep.current {
+  border-color: rgba(99, 139, 195, 0.48);
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.aiProviderSetupStep.pending {
+  color: var(--color-muted-text);
+  opacity: 0.78;
+}
+
+.aiProviderSetupStep.error {
+  border-color: rgba(185, 120, 104, 0.46);
+  background: var(--color-danger-soft);
+}
+
+.aiProviderSetupIndex {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-muted-text);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.aiProviderSetupStep.done .aiProviderSetupIndex,
+.aiProviderSetupStep.current .aiProviderSetupIndex {
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.aiProviderSetupStep.error .aiProviderSetupIndex {
+  background: var(--color-danger);
+  color: #fff;
+}
+
+.aiProviderSetupText {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.aiProviderSetupText strong,
+.aiProviderSetupText small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aiProviderSetupText strong {
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.aiProviderSetupText small {
+  color: var(--color-muted-text);
+  font-size: 11px;
+}
+
+.aiProviderSetupAction {
+  min-width: 98px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--color-accent);
+  color: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.aiProviderSetupAction:hover,
+.aiProviderSetupAction:focus-visible {
+  background: var(--color-accent-strong);
+  outline: 0;
+}
+
+.aiProviderSetupAction:disabled {
+  opacity: 0.62;
+  cursor: wait;
+}
+
+.aiProviderSuggestion {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(99, 139, 195, 0.28);
+  border-radius: 6px;
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+}
+
+.aiProviderSuggestion span {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  color: var(--color-muted-text);
+  font-size: 12px;
+}
+
+.aiProviderSuggestion strong {
+  color: var(--color-accent);
+}
+
+.aiProviderSuggestion small {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted-text);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aiProviderSuggestion button {
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 5px;
+  background: var(--color-accent);
+  color: var(--color-panel);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.aiProviderSuggestion button:hover,
+.aiProviderSuggestion button:focus-visible {
+  background: var(--color-accent-strong);
+  outline: 0;
+}
+
+.aiProviderTestError {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(185, 120, 104, 0.42);
+  border-radius: 6px;
+  background: var(--color-danger-soft);
+  color: var(--color-text);
+}
+
+.aiProviderTestError span {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.aiProviderTestError strong {
+  color: var(--color-danger);
+  font-size: 12px;
+}
+
+.aiProviderTestError small {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted-text);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aiProviderTestError button {
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 5px;
+  background: var(--color-danger);
+  color: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.aiProviderTestError button:hover,
+.aiProviderTestError button:focus-visible {
+  background: var(--color-danger);
+  color: #fff;
+  opacity: 0.9;
+  outline: 0;
 }
 
 .aiModelChecklist {
@@ -723,16 +1280,9 @@ button {
   white-space: nowrap;
 }
 
-.aiModelHint {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .customCommandPane {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 
 .phrasePane {
@@ -782,17 +1332,120 @@ button {
   font-size: 10px;
 }
 
+.scriptCommandIntro {
+  min-width: 0;
+  min-height: 48px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(99, 139, 195, 0.24);
+  border-radius: 7px;
+  background: linear-gradient(180deg, var(--color-panel), var(--color-surface-subtle));
+}
+
+.scriptCommandIntro > span {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.scriptCommandIntro strong {
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.scriptCommandIntro small {
+  color: var(--color-muted-text);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.scriptCommandBadges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.scriptCommandBadges span {
+  min-height: 22px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border: 1px solid rgba(99, 139, 195, 0.2);
+  border-radius: 999px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
 .customCommandEditor {
   display: grid;
-  grid-template-columns: minmax(0, 0.8fr) 150px minmax(0, 1.4fr) auto;
+  gap: 8px;
+}
+
+.scriptCommandEditor {
+  padding: 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-panel);
+}
+
+.scriptCommandNameLine {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px 116px 130px;
+  align-items: end;
+  gap: 8px;
+}
+
+.scriptCommandNameLine label,
+.scriptCommandBody {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  color: var(--color-muted-text);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.scriptCommandNameLine label span,
+.scriptCommandBody > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.customCommandScriptInput {
+  min-height: 142px;
+  font-family:
+    "Cascadia Mono",
+    "Consolas",
+    monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.scriptCommandFooter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
+}
+
+.scriptCommandFooter .settingsHint {
+  margin: 0;
 }
 
 .phraseEditor {
   display: grid;
   grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr) auto;
-  align-items: center;
+  align-items: start;
   gap: 8px;
 }
 
@@ -807,8 +1460,268 @@ button {
    doesn't push the row to a second line. */
 .editorActions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+.templatePicker {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--border-ink-soft);
+  border-radius: 6px;
+  background: var(--color-panel);
+}
+
+.templatePicker > span:not(.templatePickerMoreActions) {
+  color: var(--color-muted-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.templatePicker button {
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.templatePicker button:hover,
+.templatePicker button:focus-visible {
+  background: var(--color-accent);
+  color: var(--color-panel);
+  outline: 0;
+}
+
+.templatePicker button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.templatePicker button:disabled:hover,
+.templatePicker button:disabled:focus-visible {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.templatePicker button.secondaryButton {
+  background: var(--color-surface);
+  color: var(--color-muted-text);
+}
+
+.templatePicker button.secondaryButton:hover,
+.templatePicker button.secondaryButton:focus-visible {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+}
+
+.templatePicker button.secondaryButton:disabled:hover,
+.templatePicker button.secondaryButton:disabled:focus-visible {
+  background: var(--color-surface);
+  color: var(--color-muted-text);
+}
+
+.templatePicker button.dangerButton {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.templatePicker button.dangerButton:hover,
+.templatePicker button.dangerButton:focus-visible {
+  background: var(--color-danger-hover);
+  color: var(--color-danger);
+}
+
+.templatePicker button.dangerButton:disabled:hover,
+.templatePicker button.dangerButton:disabled:focus-visible {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.templatePicker.compact {
+  padding: 5px 6px;
+}
+
+.templatePicker.compact button {
+  min-width: 28px;
+}
+
+.templatePickerMoreActions {
+  position: relative;
+  display: inline-flex;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.templatePickerMenu {
+  position: absolute;
+  top: 30px;
+  right: 0;
+  z-index: 5;
+  width: 150px;
+  max-height: 188px;
+  display: grid;
+  gap: 2px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-background);
+  box-shadow:
+    0 10px 24px rgba(41, 57, 74, 0.16),
+    0 2px 7px var(--border-ink-soft);
+  animation: pathInputMenuDrop 110ms ease-out;
+}
+
+.templatePickerMenu button {
+  width: 100%;
+  min-height: 28px;
+  justify-content: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  padding: 0 8px;
+  text-align: left;
+}
+
+.templatePickerMenu button:hover,
+.templatePickerMenu button:focus-visible {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  outline: 0;
+}
+
+.templatePickerMenuGroup {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.templatePickerMenuGroup + .templatePickerMenuGroup {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-ink-soft);
+}
+
+.templatePickerMenuLabel {
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px 8px 3px;
+  color: var(--color-muted-text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conflictBadge {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.conflictBadgeItem {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 7px;
+  border: 1px solid rgba(185, 120, 104, 0.26);
+  border-radius: 6px;
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.conflictBadgeItem.warning {
+  border-color: rgba(99, 139, 195, 0.28);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.conflictBadgeItem span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conflictBadgeItem button {
+  flex: 0 0 auto;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.conflictBadgeItem button:hover,
+.conflictBadgeItem button:focus-visible {
+  background: rgba(255, 255, 255, 0.46);
+  outline: 0;
+}
+
+.webTemplateCandidates {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 6px;
+}
+
+.webTemplateCandidates button {
+  min-width: 0;
+  min-height: 42px;
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid rgba(99, 139, 195, 0.28);
+  border-radius: 6px;
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  cursor: pointer;
+  text-align: left;
+}
+
+.webTemplateCandidates button:hover,
+.webTemplateCandidates button:focus-visible {
+  border-color: rgba(99, 139, 195, 0.46);
+  background: var(--color-panel);
+  outline: 0;
+}
+
+.webTemplateCandidates strong,
+.webTemplateCandidates small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.webTemplateCandidates strong {
+  color: var(--color-accent);
+  font-size: 12px;
+}
+
+.webTemplateCandidates small {
+  color: var(--color-muted-text);
+  font-size: 11px;
 }
 
 .segmentedControl {
@@ -872,10 +1785,61 @@ button {
   min-height: 72px;
   display: grid;
   place-items: center;
+  gap: 8px;
   border: 1px dashed rgba(41, 57, 74, 0.14);
   border-radius: 6px;
   color: var(--color-muted-text);
   font-size: 12px;
+  padding: 10px;
+  text-align: center;
+}
+
+.settingsEmptyText {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.settingsEmptyText strong {
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.settingsEmptyText small {
+  max-width: 460px;
+  color: var(--color-muted-text);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.settingsEmptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.settingsEmptyActions button {
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 5px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.settingsEmptyActions button:hover,
+.settingsEmptyActions button:focus-visible {
+  background: var(--color-accent);
+  color: #fff;
+  outline: 0;
+}
+
+.settingsEmptyActions button:disabled {
+  opacity: 0.58;
+  cursor: wait;
 }
 
 .customCommandItem,
@@ -937,6 +1901,421 @@ button {
   gap: 6px;
 }
 
+.numericStepper {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto 24px minmax(64px, 1fr) 24px 54px;
+  grid-template-areas:
+    "label minus range plus input"
+    "presets presets presets presets presets"
+    "error error error error error";
+  align-items: center;
+  gap: 5px;
+  padding: 6px;
+  border: 1px solid var(--border-ink-soft);
+  border-radius: 6px;
+  background: var(--color-panel);
+}
+
+.numericStepper:focus {
+  border-color: var(--color-accent);
+  outline: 0;
+  box-shadow: 0 0 0 2px var(--ring-accent);
+}
+
+.numericStepper.invalid {
+  border-color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.numericStepperLabel {
+  grid-area: label;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted-text);
+  font-size: 11px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.numericStepButton {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border-ink);
+  border-radius: 5px;
+  background: var(--color-surface-subtle);
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.numericStepButton:first-of-type {
+  grid-area: minus;
+}
+
+.numericStepButton:last-of-type {
+  grid-area: plus;
+}
+
+.numericStepButton:hover,
+.numericStepButton:focus-visible {
+  border-color: rgba(99, 139, 195, 0.38);
+  background: var(--color-accent-soft);
+  outline: 0;
+}
+
+.numericStepperRange {
+  grid-area: range;
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--color-accent);
+}
+
+.numericStepperInput {
+  grid-area: input;
+  width: 54px;
+  min-width: 0;
+  height: 24px;
+  border: 1px solid var(--border-ink);
+  border-radius: 5px;
+  background: var(--color-panel);
+  color: var(--color-text);
+  padding: 0 5px;
+  font-size: 11px;
+  text-align: right;
+  outline: 0;
+}
+
+.numericStepperInput:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--ring-accent);
+}
+
+.numericStepper.invalid .numericStepperInput {
+  border-color: var(--color-danger);
+}
+
+.numericStepperPresets {
+  grid-area: presets;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.numericStepperPresets button {
+  min-width: 0;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.numericStepperPresets button:hover,
+.numericStepperPresets button:focus-visible {
+  border-color: rgba(99, 139, 195, 0.38);
+  background: var(--color-panel);
+  outline: 0;
+}
+
+.numericStepperError {
+  grid-area: error;
+  color: var(--color-danger);
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.shortcutRecorder {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-areas:
+    "input record default save"
+    "hint hint hint hint"
+    "migration migration migration migration";
+  align-items: center;
+  gap: 6px;
+}
+
+.shortcutRecorder input {
+  grid-area: input;
+}
+
+.shortcutRecorder button:nth-of-type(1) {
+  grid-area: record;
+}
+
+.shortcutRecorder button:nth-of-type(2) {
+  grid-area: default;
+}
+
+.shortcutRecorder button:nth-of-type(3) {
+  grid-area: save;
+}
+
+.shortcutRecorder.recording input {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.shortcutRecorderHint {
+  grid-area: hint;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted-text);
+  font-size: 11px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shortcutRecorderHint.error {
+  color: var(--color-danger);
+}
+
+.shortcutRecorderMigration {
+  grid-area: migration;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-muted-text);
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.shortcutRecorderMigration span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shortcutRecorderMigration code {
+  color: var(--color-accent);
+  font-weight: 700;
+}
+
+.shortcutRecorderMigration button {
+  min-height: 22px;
+  flex: 0 0 auto;
+  padding: 0 7px;
+  border: 1px solid rgba(99, 139, 195, 0.28);
+  border-radius: 5px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.shortcutRecorderMigration button:hover,
+.shortcutRecorderMigration button:focus-visible {
+  border-color: rgba(99, 139, 195, 0.48);
+  background: var(--color-panel);
+  outline: 0;
+}
+
+.pathInput {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: var(--settings-label-width) minmax(0, 1fr) auto;
+  grid-template-areas:
+    "label input actions"
+    "hint hint hint";
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px;
+  border: 1px solid var(--border-ink-soft);
+  border-radius: 7px;
+  background: var(--color-panel);
+}
+
+.pathInput.droppable {
+  border-color: rgba(99, 139, 195, 0.56);
+  background: var(--color-accent-soft);
+}
+
+.pathInput.blocked {
+  border-color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.pathInput.warning {
+  border-color: rgba(185, 120, 104, 0.58);
+  background: var(--color-danger-soft);
+}
+
+.pathInputLabel {
+  grid-area: label;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted-text);
+  font-size: 12px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pathInput input {
+  grid-area: input;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  border: 1px solid var(--border-ink);
+  border-radius: 5px;
+  background: var(--color-surface-subtle);
+  color: var(--color-text);
+  padding: 0 8px;
+  font-size: 12px;
+  outline: 0;
+  text-overflow: ellipsis;
+}
+
+.pathInput input:read-only {
+  cursor: default;
+}
+
+.pathInput input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--ring-accent);
+}
+
+.pathInput.warning input {
+  border-color: rgba(185, 120, 104, 0.72);
+}
+
+.pathInputActions {
+  grid-area: actions;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pathInputActions button {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 5px;
+  background: var(--color-accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pathInputActions button.secondaryButton,
+.pathInputActions button:disabled {
+  background: var(--color-surface);
+  color: var(--color-muted-text);
+}
+
+.pathInputActions button:hover:not(:disabled),
+.pathInputActions button:focus-visible:not(:disabled) {
+  background: var(--color-accent-strong);
+  color: #fff;
+  outline: 0;
+}
+
+.pathInputMoreActions {
+  position: relative;
+  display: inline-flex;
+}
+
+.pathInputMoreMenu {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  z-index: 5;
+  width: 136px;
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-background);
+  box-shadow:
+    0 10px 24px rgba(41, 57, 74, 0.16),
+    0 2px 7px var(--border-ink-soft);
+  animation: pathInputMenuDrop 110ms ease-out;
+}
+
+.pathInputMoreMenu button {
+  width: 100%;
+  min-height: 28px;
+  justify-content: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  padding: 0 8px;
+  text-align: left;
+}
+
+.pathInputMoreMenu button:hover,
+.pathInputMoreMenu button:focus-visible {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  outline: 0;
+}
+
+@keyframes pathInputMenuDrop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes aiEditorFormSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+    max-height: 0;
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    max-height: 2000px;
+  }
+}
+
+.aiEditorForm {
+  animation: aiEditorFormSlideIn 200ms ease-out;
+}
+
+.pathInputHint {
+  grid-area: hint;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted-text);
+  font-size: 11px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pathInput.droppable .pathInputHint {
+  color: var(--color-accent);
+  font-weight: 700;
+}
+
+.pathInput.blocked .pathInputHint {
+  color: var(--color-danger);
+}
+
+.pathInput.warning .pathInputHint {
+  color: var(--color-danger);
+  font-weight: 700;
+}
+
 .settingsSubsection {
   display: grid;
   gap: 8px;
@@ -944,10 +2323,171 @@ button {
   border-top: 1px solid var(--color-border);
 }
 
+.selectionMarksHeader {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.selectionMarksHeaderActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.selectionMarksControlPanel {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.selectionMarksLimit {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.selectionMarksLimit > button {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 5px;
+  background: var(--color-accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.selectionMarksLimit > button:hover,
+.selectionMarksLimit > button:focus-visible {
+  background: var(--color-accent-strong);
+  outline: 0;
+}
+
+.selectionMarksManager {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.selectionMarksList {
+  max-height: 268px;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.selectionMarkItem {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(112px, 0.36fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 7px;
+  border: 1px solid var(--border-ink-soft);
+  border-radius: 6px;
+  background: var(--color-panel);
+}
+
+.selectionMarkMeta {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.selectionMarkMeta strong,
+.selectionMarkMeta small,
+.selectionMarkItem p {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selectionMarkMeta strong {
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.selectionMarkMeta small {
+  color: var(--color-muted-text);
+  font-size: 11px;
+}
+
+.selectionMarkItem p {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.selectionMarkActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.selectionMarkActions button {
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.selectionMarkActions button:hover,
+.selectionMarkActions button:focus-visible {
+  background: var(--color-accent);
+  color: #fff;
+  outline: 0;
+}
+
+.selectionMarkActions button.dangerButton {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.selectionMarkActions button.dangerButton:hover,
+.selectionMarkActions button.dangerButton:focus-visible {
+  background: var(--color-danger);
+  color: var(--color-paper);
+}
+
+.advancedContent {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.advancedCollapsedHint {
+  max-width: 100%;
+}
+
 .settingsHint {
   color: var(--color-muted-text);
   font-size: 11px;
   line-height: 1.35;
+}
+
+.settingsHint.draftStatus {
+  width: fit-content;
+  padding: 3px 7px;
+  border: 1px solid var(--border-ink-soft);
+  border-radius: 999px;
+  background: var(--color-surface-subtle);
+}
+
+.settingsHint.draftStatus.dirty {
+  border-color: rgba(99, 139, 195, 0.32);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 700;
 }
 
 .slashBoardSettings {
@@ -970,6 +2510,12 @@ button {
 .slashBoardSettingsHeader {
   justify-content: space-between;
   gap: 8px;
+}
+
+.slashBoardSettingsHeader > span {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
 }
 
 .slashBoardSettingsHeader strong {
@@ -1008,10 +2554,20 @@ button {
   background: var(--color-panel);
 }
 
-.slashBoardSettingsItem.dragging {
+.sortableSettingsItem.dragging,
+.sortableSettingsItem.keyboardMoving {
   border-color: rgba(99, 139, 195, 0.38);
   background: var(--color-accent-soft);
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.slashBoardSettingsItem.dragging {
   opacity: 0.72;
+}
+
+.sortableSettingsItem:focus-visible {
+  outline: 2px solid var(--ring-accent);
+  outline-offset: 2px;
 }
 
 .slashBoardSettingsOrder {
@@ -1072,13 +2628,16 @@ button {
   opacity: 0.38;
 }
 
-.slashBoardSettingsHandle {
-  width: 24px;
-  height: 22px;
-  justify-content: center;
-  flex-direction: column;
-  gap: 3px;
+.sortableHandle {
+  width: var(--sortable-handle-width, 22px);
+  height: var(--sortable-handle-height, 24px);
+  min-width: var(--sortable-handle-width, 22px);
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: var(--sortable-handle-gap, 2px);
   padding: 0;
+  border: 1px solid var(--sortable-handle-border, rgba(99, 139, 195, 0.22));
   border-radius: 5px;
   background: var(--color-surface);
   cursor: grab;
@@ -1086,26 +2645,41 @@ button {
   user-select: none;
 }
 
-.slashBoardSettingsHandle:hover,
-.slashBoardSettingsHandle:focus-visible {
+.sortableHandle:hover,
+.sortableHandle:focus-visible {
   background: var(--color-accent-soft);
-  outline: 0;
 }
 
-.slashBoardSettingsHandle:active {
+.sortableHandle:focus-visible {
+  outline: 2px solid var(--ring-accent);
+  outline-offset: 2px;
+}
+
+.sortableHandle:active {
   cursor: grabbing;
 }
 
-.slashBoardSettingsHandle span {
-  width: 12px;
-  height: 2px;
+.sortableHandle span {
+  width: var(--sortable-handle-bar-width, 10px);
+  height: var(--sortable-handle-bar-height, 1px);
+  min-width: var(--sortable-handle-bar-width, 10px);
+  display: block;
   border-radius: 999px;
   background: var(--color-muted-text);
 }
 
-.slashBoardSettingsHandle:hover span,
-.slashBoardSettingsHandle:focus-visible span {
+.sortableHandle:hover span,
+.sortableHandle:focus-visible span {
   background: var(--color-text);
+}
+
+.slashBoardSettingsHandle {
+  --sortable-handle-width: 24px;
+  --sortable-handle-height: 22px;
+  --sortable-handle-gap: 3px;
+  --sortable-handle-bar-width: 12px;
+  --sortable-handle-bar-height: 2px;
+  --sortable-handle-border: transparent;
 }
 
 .everythingStatusGuide {
@@ -1323,7 +2897,7 @@ button {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .selectionPickerActions button,
@@ -1339,8 +2913,8 @@ button {
 
 .selectionPickerActions button {
   min-width: 0;
-  flex: 1 1 0;
-  padding: 0 9px;
+  flex: 0 1 72px;
+  padding: 0 7px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1437,11 +3011,11 @@ button {
 
 .selectionMoreActions {
   position: relative;
-  flex: 0 0 38px;
+  flex: 0 0 34px;
 }
 
 .selectionMoreActions > button {
-  width: 38px;
+  width: 34px;
   padding: 0;
 }
 
@@ -1476,7 +3050,8 @@ button {
   text-align: left;
 }
 
-.selectionMoreMenu button:hover {
+.selectionMoreMenu button:hover,
+.selectionMoreMenu button:focus-visible {
   background: var(--color-accent-soft);
   color: var(--color-text);
 }
@@ -1704,7 +3279,6 @@ button {
 }
 
 .selectionAssistantHeader button,
-.selectionSource button,
 .selectionActionTabs button,
 .selectionModelMissing button,
 .selectionChatMessage button,
@@ -1721,7 +3295,6 @@ button {
 }
 
 .selectionAssistantHeader button:hover,
-.selectionSource button:hover,
 .selectionActionTabs button:hover,
 .selectionModelMissing button:hover,
 .selectionChatMessage button:hover,
@@ -1731,44 +3304,24 @@ button {
   color: var(--color-panel);
 }
 
-.selectionSource {
-  min-height: 42px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border-ink-soft);
-  background: var(--color-surface-subtle);
-}
-
-.selectionSource p {
-  max-height: 76px;
-  min-width: 0;
-  margin: 0;
-  overflow: auto;
-  color: var(--color-text);
-  font-size: 12px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.selectionAssistantShell.result .selectionSource {
-  display: none;
-}
-
 .selectionActionTabs {
   min-width: 0;
   display: flex;
-  gap: 6px;
+  gap: 4px;
   overflow-x: auto;
-  padding: 8px 10px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--border-ink-soft);
   background: var(--color-background);
+  scrollbar-width: thin;
 }
 
 .selectionActionTabs button {
+  min-width: 42px;
+  max-width: 68px;
+  flex: 0 1 56px;
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1778,13 +3331,15 @@ button {
 }
 
 .selectionActionTabs select {
-  min-width: 86px;
+  min-width: 62px;
+  max-width: 78px;
+  flex: 0 1 70px;
   height: 26px;
   border: 1px solid var(--border-ink);
   border-radius: 5px;
   background: var(--color-panel);
   color: var(--color-text);
-  padding: 0 7px;
+  padding: 0 5px;
   font-size: 12px;
   outline: 0;
 }
@@ -1866,6 +3421,13 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.selectionChatActions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .selectionChatMessage strong {
@@ -1955,21 +3517,6 @@ button {
 
 .selectionResizeHandle:hover {
   opacity: 1;
-}
-
-.okDot,
-.warnDot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-
-.okDot {
-  background: var(--color-accent);
-}
-
-.warnDot {
-  background: var(--color-danger);
 }
 
 .slashBoardMode {
@@ -2090,6 +3637,38 @@ button {
   font-weight: 800;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.slashBoardHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.slashBoardSettingsButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-muted-text);
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.slashBoardSettingsButton:hover {
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.slashBoardSettingsButton:active {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
 }
 
 .slashBoardResults {
@@ -2734,23 +4313,34 @@ button {
   font-weight: 700;
 }
 
-/* The delete control stays hidden until the row is hovered or focused, so it
-   doesn't clutter the reading flow or invite accidental clicks. */
-.aiMessageDelete {
+.aiMessageActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+/* Message actions stay hidden until the row is hovered or focused, so they
+   don't clutter the reading flow or invite accidental clicks. */
+.aiMessageAction {
   background: transparent;
   color: var(--color-muted-text);
   cursor: pointer;
   font-size: 11px;
-  opacity: 0;
-  transition: opacity 120ms ease-out, color 120ms ease-out;
+  transition: color 120ms ease-out;
 }
 
-.aiMessage:hover .aiMessageDelete,
-.aiMessage:focus-within .aiMessageDelete {
+.aiMessage:hover .aiMessageActions,
+.aiMessage:focus-within .aiMessageActions {
   opacity: 1;
 }
 
-.aiMessageDelete:hover {
+.aiMessageAction:hover {
+  color: var(--color-accent);
+}
+
+.aiMessageAction.danger:hover {
   color: var(--color-danger);
 }
 
@@ -3015,10 +4605,6 @@ button {
   padding: 0;
 }
 
-.aiParameterHint {
-  align-self: center;
-}
-
 .aiEmptyState {
   min-width: 0;
   display: grid;
@@ -3056,17 +4642,109 @@ button {
 }
 
 .aiSettingsItem.assistantItem {
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: 24px minmax(0, 1fr) 112px auto auto;
+}
+
+.aiSettingsItem.providerItem {
+  grid-template-columns: 24px minmax(0, 1fr) 112px auto auto;
 }
 
 .aiSettingsItem.selectionActionItem {
-  grid-template-columns: 28px minmax(130px, 1fr) minmax(92px, 0.7fr) 58px;
+  grid-template-columns: 24px 28px minmax(128px, 1fr) minmax(96px, 0.62fr) 112px;
 }
 
 .aiSettingsItem.selectionActionItem .aiStreamToggle.compact {
   width: 28px;
   justify-content: center;
   padding: 0;
+}
+
+.selectionActionHandle {
+  --sortable-handle-width: 22px;
+  --sortable-handle-height: 24px;
+  --sortable-handle-gap: 2px;
+  --sortable-handle-bar-width: 10px;
+  --sortable-handle-bar-height: 1px;
+}
+
+.sortableOrderControls {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 24px);
+  gap: 4px;
+}
+
+.sortableOrderControls button {
+  width: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  line-height: 1;
+}
+
+.orderMoreActions {
+  position: relative;
+  display: inline-flex;
+}
+
+.orderMoreMenu {
+  position: absolute;
+  top: 28px;
+  right: 0;
+  z-index: 6;
+  width: 84px;
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-background);
+  box-shadow:
+    0 10px 24px rgba(41, 57, 74, 0.16),
+    0 2px 7px var(--border-ink-soft);
+  animation: pathInputMenuDrop 110ms ease-out;
+}
+
+.aiSettingsItem .orderMoreMenu button {
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  justify-content: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  padding: 0 8px;
+  text-align: left;
+}
+
+.aiSettingsItem .orderMoreMenu button:hover:not(:disabled),
+.aiSettingsItem .orderMoreMenu button:focus-visible:not(:disabled) {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  outline: 0;
+}
+
+.aiSettingsItem .inlineRenameButton {
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  justify-content: flex-start;
+  padding: 0 7px;
+  border: 1px solid var(--border-ink);
+  background: var(--color-panel);
+  text-align: left;
+}
+
+.aiSettingsItem .inlineRenameButton span {
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inlineRenameInput {
+  width: 100%;
 }
 
 .aiSettingsItem input,
@@ -3092,6 +4770,14 @@ button {
   min-width: 0;
   display: grid;
   gap: 2px;
+}
+
+.aiSettingsItem .orderMoreActions {
+  display: inline-flex;
+}
+
+.aiSettingsItem .orderMoreMenu {
+  display: grid;
 }
 
 .aiSettingsItem strong,
@@ -3356,6 +5042,27 @@ button {
   color: var(--color-text);
 }
 
+.resultDeleteButton {
+  min-height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--color-danger);
+  border-radius: 5px;
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  transition:
+    background 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.resultDeleteButton:hover {
+  background: var(--color-danger);
+  color: var(--color-paper);
+}
+
 .emptyState {
   min-height: 92px;
   display: grid;
@@ -3392,6 +5099,14 @@ button {
     grid-column: 1 / -1;
   }
 
+  .settingsNavQuick {
+    grid-column: 1 / -1;
+  }
+
+  .settingsNavSearchResults {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .settingsNavItem {
     min-height: 42px;
     padding: 6px 7px;
@@ -3403,6 +5118,24 @@ button {
 
   .settingsHeader small {
     white-space: normal;
+  }
+
+  .selectionMarksHeader,
+  .selectionMarksControlPanel,
+  .selectionMarksLimit,
+  .selectionMarkItem {
+    grid-template-columns: 1fr;
+  }
+
+  .selectionMarksHeaderActions,
+  .selectionMarkActions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .selectionMarksList {
+    max-height: 240px;
   }
 
   .errorNotice {
@@ -3417,7 +5150,21 @@ button {
     grid-template-columns: 1fr;
   }
 
+  .aiProviderSetupFlow {
+    grid-template-columns: 1fr;
+  }
+
+  .aiProviderSetupSteps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .aiProviderSetupAction {
+    width: 100%;
+    min-height: 30px;
+  }
+
   .aiSettingsItem,
+  .aiSettingsItem.providerItem,
   .aiSettingsItem.assistantItem,
   .aiSettingsItem.selectionActionItem {
     grid-template-columns: 1fr;
@@ -3426,9 +5173,33 @@ button {
   .configIoRow,
   .systemButtonRow,
   .settingButtonRow,
-  .startupRow,
+  .shortcutRecorderRow,
   .shortcutRow {
     grid-template-columns: 1fr;
+  }
+
+  .shortcutRecorder {
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas:
+      "input input"
+      "record default"
+      "save save"
+      "hint hint"
+      "migration migration";
+  }
+
+  .pathInput {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "label"
+      "input"
+      "actions"
+      "hint";
+  }
+
+  .pathInputActions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .settingRow button,
@@ -3441,6 +5212,16 @@ button {
   .phraseEditor,
   .exclusionEditor {
     grid-template-columns: 1fr;
+  }
+
+  .scriptCommandIntro,
+  .scriptCommandNameLine,
+  .scriptCommandFooter {
+    grid-template-columns: 1fr;
+  }
+
+  .scriptCommandBadges {
+    justify-content: flex-start;
   }
 
   .sourceToggles,

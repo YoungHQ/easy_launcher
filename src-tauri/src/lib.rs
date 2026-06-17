@@ -1,13 +1,18 @@
 mod ai;
 mod apps;
+mod commands;
 mod everything;
 mod file_metadata;
 mod icons;
+mod launch;
 mod pinyin_search;
 mod process;
 mod search;
 mod selection;
 mod selection_trigger;
+mod shortcut;
+mod slash_board;
+mod startup;
 mod storage;
 mod tools;
 mod updates;
@@ -22,8 +27,56 @@ use ai::{
 use apps::{launch_app, warm_app_scan_cache};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use clipboard_win::set_clipboard_string;
+use commands::action_cmd::{
+    capture_selection, copy_path, execute_result, get_pending_selection_capture, set_quick_access,
+};
+use commands::ai_cmd::{
+    create_ai_conversation, delete_ai_assistant, delete_ai_conversation, delete_ai_message,
+    delete_ai_model_profile, delete_ai_provider, delete_ai_provider_model, get_ai_config,
+    list_ai_assistants, list_ai_conversations, list_ai_messages, list_ai_model_profiles,
+    list_ai_models, list_ai_provider_models, list_ai_providers, list_ai_selection_actions,
+    list_enabled_ai_provider_models, list_visible_ai_selection_actions, mark_ai_assistant_used,
+    rename_ai_conversation, save_ai_assistant, save_ai_model_profile, save_ai_provider,
+    save_ai_provider_model, save_ai_selection_action, set_ai_assistant_model, set_ai_config,
+    set_ai_provider_model_enabled, set_ai_selection_action_model, test_ai_model_profile,
+};
+use commands::data_cmd::{
+    clear_completed_todos, clear_query_selection_stats, clear_ranking_learning, clear_recent_items,
+    clear_selection_marks, complete_todo, delete_pinned_result, delete_result_alias,
+    delete_selection_mark, delete_todo, get_pending_todo_reminder, list_pinned_results,
+    list_result_aliases, list_selection_marks, list_todos, save_result_alias, save_selection_mark,
+    save_todo, set_result_pinned, set_selection_mark_limit, snooze_todo, update_selection_mark,
+    update_todo,
+};
+use commands::shell_cmd::{
+    copy_file_to_clipboard, delete_path, open_configured_editor, open_parent_dir,
+    open_shortcut_target_parent, open_terminal_at_path, open_with_dialog, reveal_path,
+    run_app_as_admin, run_app_as_different_user, validate_path_input, PathValidationStatus,
+};
+use commands::shortcut_cmd::{
+    ai_shortcut_status, begin_shortcut_recording, finish_shortcut_recording,
+    launcher_shortcut_status, set_ai_shortcut, set_launcher_shortcut,
+};
+use commands::storage_cmd::{
+    delete_custom_command, delete_exclusion_rule, delete_phrase, delete_web_search_template,
+    get_password_options, get_search_source_settings, get_search_weight_settings,
+    list_custom_commands, list_exclusion_rules, list_phrases, list_web_search_templates,
+    save_custom_command, save_exclusion_rule, save_phrase, save_web_search_template,
+    set_password_options, set_search_source_settings, set_search_weight_settings,
+};
+use commands::system_cmd::{
+    check_for_updates, clear_icon_cache, everything_status, export_config, get_app_version,
+    get_everything_search_options, get_setting, icon_cache_status, import_config,
+    open_everything_download, open_update_release_page, preview_config_import,
+    set_everything_exe_path, set_everything_search_options, set_setting, set_startup_enabled,
+    storage_status,
+};
+use commands::window_cmd::{
+    hide_main_window, hide_selection_window, show_ai_settings_window, show_ai_window,
+    show_search_window, show_selection_assistant, show_settings_window,
+};
 use everything::{detect_everything_status, EverythingStatus};
-use process::hidden_command;
+use process::{hidden_command, new_console_command};
 use search::{
     apply_action_keyword_route, cached_search_diagnostics, default_search_core,
     log_search_diagnostics, merge_ranked_results, parse_action_keyword_query,
@@ -35,21 +88,26 @@ use search::{
 use selection::{capture_selected_text, SelectionCaptureResult};
 use selection_trigger::{SelectionTriggerHandle, SELECTION_TRIGGER_MODE_CTRL_MOUSE};
 use serde::{Deserialize, Serialize};
+use shortcut::{
+    normalize_shortcut_label, parse_shortcut_label, shortcut_display, shortcut_matches_label,
+};
+use slash_board::normalize_slash_board_scope_settings;
+#[cfg(test)]
+use slash_board::DEFAULT_SLASH_BOARD_SCOPE_SETTINGS;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use storage::{
-    selection_conversation_title, AiAssistant, AiAssistantInput, AiConversation, AiMessage,
-    AiModelProfile, AiModelProfileInput, AiProvider, AiProviderInput, AiProviderModel,
-    AiProviderModelInput, AiSelectionAction, AiSelectionActionInput, CustomCommand,
-    CustomCommandInput, ExclusionRule, ExclusionRuleInput, Phrase, PhraseInput, PinnedResult,
-    PinnedResultInput, ResultAlias, ResultAliasInput, SelectionMark, SelectionMarkInput, Todo,
-    TodoInput, TodoUpdateInput, WebSearchTemplate, WebSearchTemplateInput,
-    SELECTION_MARK_LIMIT_SETTING_KEY, TRANSLATION_AI_ASSISTANT_ID,
+    selection_conversation_title, AiModelProfile, AiProvider, AiProviderModel,
+    AiProviderModelInput, CustomCommand, CustomCommandInput, ExclusionRule, ExclusionRuleInput,
+    Phrase, PhraseInput, PinnedResult, PinnedResultInput, ResultAlias, ResultAliasInput,
+    SelectionMark, SelectionMarkInput, SelectionMarkUpdateInput, Todo, TodoInput, TodoUpdateInput,
+    WebSearchTemplate, WebSearchTemplateInput, SELECTION_MARK_LIMIT_SETTING_KEY,
+    TRANSLATION_AI_ASSISTANT_ID,
 };
 use storage::{validate_selection_mark_limit, Storage, StorageState, StorageStatus};
 use tauri::menu::MenuBuilder;
@@ -69,6 +127,16 @@ const AI_STREAM_EVENT: &str = "ai-stream";
 const AI_CHAT_DELTA_EVENT: &str = "ai-chat-delta";
 const AI_CHAT_DONE_EVENT: &str = "ai-chat-done";
 const AI_CHAT_ERROR_EVENT: &str = "ai-chat-error";
+
+#[cfg(windows)]
+static MAIN_SYSTEM_MENU_GUARD_HWND: std::sync::atomic::AtomicIsize =
+    std::sync::atomic::AtomicIsize::new(0);
+#[cfg(windows)]
+static MAIN_SYSTEM_MENU_ORIGINAL_WNDPROC: std::sync::atomic::AtomicIsize =
+    std::sync::atomic::AtomicIsize::new(0);
+#[cfg(windows)]
+static SHORTCUT_RECORDING_APP_HANDLE: std::sync::Mutex<Option<AppHandle>> =
+    std::sync::Mutex::new(None);
 const AI_CHAT_CANCELLED_EVENT: &str = "ai-chat-cancelled";
 const SETTINGS_OPENED_EVENT: &str = "settings-opened";
 const SEARCH_PROGRESS_EVENT: &str = "search-progress";
@@ -80,8 +148,6 @@ const TRAY_MENU_OPEN: &str = "tray-open-main";
 const TRAY_MENU_SETTINGS: &str = "tray-open-settings";
 const TRAY_MENU_EVERYTHING: &str = "tray-check-everything";
 const TRAY_MENU_EXIT: &str = "tray-exit";
-const STARTUP_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-const STARTUP_VALUE_NAME: &str = "EasyLauncher";
 // Persisted "x,y" of the launcher window so it reopens where the user last left
 // it across restarts. Machine-specific, so deliberately NOT in
 // EXPORTABLE_SETTING_KEYS.
@@ -105,14 +171,14 @@ const REMINDER_WINDOW_HEIGHT: u32 = 190;
 const TODO_REMINDER_POLL_SECONDS: u64 = 25;
 const TODO_REMINDER_SNOOZE_MINUTES: i64 = 10;
 const DEFAULT_TOOL_MENU_ALIAS: &str = "/";
-const DEFAULT_SLASH_BOARD_SCOPE_SETTINGS: &str = r#"[{"id":"all","visible":true},{"id":"run","visible":true},{"id":"text","visible":true},{"id":"web","visible":true},{"id":"tools","visible":true},{"id":"recent","visible":true},{"id":"open","visible":true},{"id":"system","visible":true}]"#;
-const SLASH_BOARD_SCOPE_IDS: [&str; 8] = [
-    "all", "run", "text", "web", "tools", "recent", "open", "system",
-];
+const CUSTOM_AI_PROMPT_TEMPLATE_LIMIT: usize = 12;
+const AI_PROMPT_TEMPLATE_LABEL_MAX_CHARS: usize = 24;
+const AI_PROMPT_TEMPLATE_PROMPT_MAX_CHARS: usize = 20_000;
 const EXPORTABLE_SETTING_KEYS: &[&str] = &[
     "launcher.shortcut",
     "launcher.double_alt.enabled",
     "ai.shortcut",
+    "ai.prompt.custom_templates",
     "selection.enabled",
     "selection.trigger.mode",
     "selection.mark.limit",
@@ -294,6 +360,35 @@ struct ConfigImportResult {
     ignored_count: usize,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigImportPreviewResult {
+    script_count: usize,
+    scripts: Vec<ConfigImportScriptPreview>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigImportScriptPreview {
+    name: String,
+    shell: Option<String>,
+    keep_window: Option<bool>,
+    execution_policy: Option<String>,
+    target: String,
+}
+
+impl From<CustomCommand> for ConfigImportScriptPreview {
+    fn from(command: CustomCommand) -> Self {
+        Self {
+            name: command.name,
+            shell: command.shell,
+            keep_window: command.keep_window,
+            execution_policy: command.execution_policy,
+            target: command.target,
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsOpenedEvent {
@@ -348,1017 +443,6 @@ fn greet(name: &str) -> String {
 }
 
 #[tauri::command]
-fn get_app_version(app: AppHandle) -> String {
-    app.package_info().version.to_string()
-}
-
-#[tauri::command]
-async fn check_for_updates(app: AppHandle, include_prerelease: bool) -> UpdateCheckResult {
-    updates::check_for_updates(&app.package_info().version.to_string(), include_prerelease).await
-}
-
-#[tauri::command]
-fn icon_cache_status() -> Result<icons::IconCacheStatus, String> {
-    icons::icon_cache_status()
-}
-
-#[tauri::command]
-fn clear_icon_cache(
-    search_cache: tauri::State<'_, SearchResultCacheStore>,
-) -> Result<IconCacheClearResult, String> {
-    let cleared_count = icons::clear_icon_cache()?;
-    if let Ok(mut cache) = search_cache.lock() {
-        cache.clear_icon_paths();
-    }
-    let status = icons::icon_cache_status()?;
-    Ok(IconCacheClearResult {
-        cleared_count,
-        status,
-    })
-}
-
-#[tauri::command]
-fn open_update_release_page(url: String) -> Result<(), String> {
-    if !updates::is_allowed_release_url(&url) {
-        return Err("Release 链接无效".into());
-    }
-
-    open_url(&url)
-}
-
-#[tauri::command]
-fn launcher_shortcut_status(
-    shortcut_status: tauri::State<'_, ShortcutStatusStore>,
-) -> ShortcutStatus {
-    shortcut_status
-        .lock()
-        .map(|status| status.clone())
-        .unwrap_or_else(|_| ShortcutStatus {
-            shortcut: LAUNCHER_SHORTCUT_LABEL.into(),
-            registered: false,
-            message: "无法读取快捷键状态".into(),
-        })
-}
-
-#[tauri::command]
-fn ai_shortcut_status(shortcut_status: tauri::State<'_, AiShortcutStatusStore>) -> ShortcutStatus {
-    shortcut_status
-        .0
-        .lock()
-        .map(|status| status.clone())
-        .unwrap_or_else(|_| ShortcutStatus {
-            shortcut: AI_SHORTCUT_LABEL.into(),
-            registered: false,
-            message: "无法读取 AI 快捷键状态".into(),
-        })
-}
-
-#[tauri::command]
-fn capture_selection() -> SelectionCaptureResult {
-    capture_selected_text()
-}
-
-#[tauri::command]
-fn get_pending_selection_capture(
-    selection_capture: tauri::State<'_, SelectionCaptureStore>,
-) -> Option<SelectionCaptureEvent> {
-    selection_capture
-        .lock()
-        .ok()
-        .and_then(|capture| capture.clone())
-}
-
-#[tauri::command]
-fn show_selection_assistant(
-    app: AppHandle,
-    selection_capture: tauri::State<'_, SelectionCaptureStore>,
-) {
-    let result = capture_selected_text();
-    publish_selection_capture(&app, selection_capture.inner(), None, result);
-}
-
-#[tauri::command]
-fn show_search_window(app: AppHandle) {
-    set_settings_panel_open(&app, false);
-    show_main_window(&app);
-}
-
-#[tauri::command]
-fn show_settings_window(
-    app: AppHandle,
-    launcher_position: tauri::State<'_, LauncherWindowPositionStore>,
-) {
-    set_settings_panel_open(&app, true);
-    if let Some(window) = app.get_webview_window("main") {
-        store_launcher_position(&window, launcher_position.inner());
-        restore_settings_window(&window);
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-}
-
-#[tauri::command]
-fn show_ai_settings_window(
-    app: AppHandle,
-    launcher_position: tauri::State<'_, LauncherWindowPositionStore>,
-) {
-    show_settings_window(app.clone(), launcher_position);
-    let _ = app.emit(
-        SETTINGS_OPENED_EVENT,
-        SettingsOpenedEvent {
-            section: "ai".into(),
-            ai_tab: Some("providers".into()),
-        },
-    );
-}
-
-#[tauri::command]
-fn hide_main_window(app: AppHandle) {
-    if settings_panel_is_open(&app) {
-        return;
-    }
-    if let Some(window) = app.get_webview_window("main") {
-        hide_window_to_tray(&window);
-    }
-}
-
-#[tauri::command]
-fn hide_selection_window(app: AppHandle) {
-    if let Some(window) = app.get_webview_window("selection") {
-        let _ = window.hide();
-    }
-}
-
-#[tauri::command]
-fn show_ai_window(app: AppHandle) {
-    set_settings_panel_open(&app, false);
-    show_ai_panel(&app);
-}
-
-#[tauri::command]
-fn storage_status(storage: tauri::State<'_, StorageState>) -> Result<StorageStatus, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取存储状态".to_string())
-        .map(|storage| storage.status())
-}
-
-#[tauri::command]
-fn get_setting(
-    key: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Option<String>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取设置".to_string())?
-        .get_setting(&key)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn set_setting(
-    key: String,
-    value: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<(), String> {
-    let normalized_value = normalize_setting_value(&key, &value)?;
-    storage
-        .lock()
-        .map_err(|_| "无法写入设置".to_string())?
-        .set_setting(&key, &normalized_value)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn set_launcher_shortcut(
-    shortcut: String,
-    app: AppHandle,
-    storage: tauri::State<'_, StorageState>,
-    shortcut_status: tauri::State<'_, ShortcutStatusStore>,
-) -> Result<ShortcutStatus, String> {
-    let storage = storage
-        .lock()
-        .map_err(|_| "无法写入快捷键设置".to_string())?;
-
-    apply_launcher_shortcut(&app, &storage, shortcut_status.inner(), &shortcut)
-}
-
-#[tauri::command]
-fn set_ai_shortcut(
-    shortcut: String,
-    app: AppHandle,
-    storage: tauri::State<'_, StorageState>,
-    shortcut_status: tauri::State<'_, AiShortcutStatusStore>,
-) -> Result<ShortcutStatus, String> {
-    let storage = storage
-        .lock()
-        .map_err(|_| "无法写入 AI 快捷键设置".to_string())?;
-
-    apply_ai_shortcut(&app, &storage, &shortcut_status.0, &shortcut)
-}
-
-#[tauri::command]
-fn get_search_source_settings(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<SearchSourceSettings, String> {
-    let storage = storage
-        .lock()
-        .map_err(|_| "无法读取搜索源设置".to_string())?;
-
-    read_search_source_settings(&storage)
-}
-
-#[tauri::command]
-fn set_search_source_settings(
-    settings: SearchSourceSettings,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<(), String> {
-    let storage = storage
-        .lock()
-        .map_err(|_| "无法写入搜索源设置".to_string())?;
-
-    write_bool_setting(&storage, "search.source.apps", settings.apps)?;
-    write_bool_setting(&storage, "search.source.files", settings.files)?;
-    write_bool_setting(&storage, "search.source.calculator", settings.calculator)?;
-    write_bool_setting(&storage, "search.source.system", settings.system)?;
-    write_bool_setting(&storage, "search.source.ai", settings.ai)?;
-    write_bool_setting(&storage, "search.source.phrase", settings.phrase)?;
-    write_bool_setting(&storage, "search.source.web_search", settings.web_search)?;
-    write_bool_setting(&storage, "search.source.tools", settings.tools)?;
-
-    Ok(())
-}
-
-#[tauri::command]
-fn get_search_weight_settings(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<SearchWeightSettings, String> {
-    let storage = storage
-        .lock()
-        .map_err(|_| "无法读取搜索权重设置".to_string())?;
-
-    read_search_weight_settings(&storage)
-}
-
-#[tauri::command]
-fn set_search_weight_settings(
-    settings: SearchWeightSettings,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<(), String> {
-    let storage = storage
-        .lock()
-        .map_err(|_| "无法写入搜索权重设置".to_string())?;
-
-    write_weight_setting(&storage, "search.weight.apps", settings.apps)?;
-    write_weight_setting(&storage, "search.weight.files", settings.files)?;
-    write_weight_setting(&storage, "search.weight.calculator", settings.calculator)?;
-    write_weight_setting(&storage, "search.weight.system", settings.system)?;
-    write_weight_setting(&storage, "search.weight.ai", settings.ai)?;
-    write_weight_setting(&storage, "search.weight.phrase", settings.phrase)?;
-    write_weight_setting(&storage, "search.weight.web_search", settings.web_search)?;
-    write_weight_setting(&storage, "search.weight.tools", settings.tools)?;
-
-    Ok(())
-}
-
-#[tauri::command]
-fn get_password_options(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<PasswordOptions, String> {
-    let storage = storage.lock().map_err(|_| "无法读取密码设置".to_string())?;
-
-    read_password_options(&storage)
-}
-
-#[tauri::command]
-fn set_password_options(
-    options: PasswordOptions,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<PasswordOptions, String> {
-    let options = sanitize_password_options(options);
-    let storage = storage.lock().map_err(|_| "无法写入密码设置".to_string())?;
-
-    storage
-        .set_setting("tools.password.length", &options.length.to_string())
-        .map_err(|error| error.to_string())?;
-    write_bool_setting(&storage, "tools.password.uppercase", options.uppercase)?;
-    write_bool_setting(&storage, "tools.password.lowercase", options.lowercase)?;
-    write_bool_setting(&storage, "tools.password.digits", options.digits)?;
-    write_bool_setting(&storage, "tools.password.hyphen", options.hyphen)?;
-    write_bool_setting(&storage, "tools.password.underscore", options.underscore)?;
-    write_bool_setting(&storage, "tools.password.special", options.special)?;
-    write_bool_setting(&storage, "tools.password.brackets", options.brackets)?;
-
-    Ok(options)
-}
-
-#[tauri::command]
-fn list_custom_commands(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<CustomCommand>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取自定义命令".to_string())?
-        .list_custom_commands()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn save_custom_command(
-    input: CustomCommandInput,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<CustomCommand, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存自定义命令".to_string())?
-        .upsert_custom_command(input)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn delete_custom_command(
-    id: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<bool, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法删除自定义命令".to_string())?
-        .delete_custom_command(&id)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_phrases(storage: tauri::State<'_, StorageState>) -> Result<Vec<Phrase>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取快捷短语".to_string())?
-        .list_phrases()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn save_phrase(
-    input: PhraseInput,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Phrase, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存快捷短语".to_string())?
-        .upsert_phrase(input)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn delete_phrase(id: String, storage: tauri::State<'_, StorageState>) -> Result<bool, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法删除快捷短语".to_string())?
-        .delete_phrase(&id)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_selection_marks(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<SelectionMark>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取划词记录".to_string())?
-        .list_selection_marks()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn save_selection_mark(
-    input: SelectionMarkInput,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<SelectionMark, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存划词记录".to_string())?
-        .save_selection_mark(input)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn delete_selection_mark(
-    id: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<bool, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法删除划词记录".to_string())?
-        .delete_selection_mark(&id)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn clear_selection_marks(storage: tauri::State<'_, StorageState>) -> Result<usize, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法清空划词记录".to_string())?
-        .clear_selection_marks()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn set_selection_mark_limit(
-    limit: usize,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<usize, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存划词记录上限".to_string())?
-        .set_selection_mark_limit(limit)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_todos(
-    status: Option<String>,
-    query: Option<String>,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<Todo>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取待办".to_string())?
-        .list_todos(status.as_deref(), query.as_deref())
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn save_todo(input: TodoInput, storage: tauri::State<'_, StorageState>) -> Result<Todo, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存待办".to_string())?
-        .save_todo(input)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn update_todo(
-    input: TodoUpdateInput,
-    app: AppHandle,
-    storage: tauri::State<'_, StorageState>,
-    reminders: tauri::State<'_, TodoReminderStore>,
-) -> Result<Todo, String> {
-    let updated = storage
-        .lock()
-        .map_err(|_| "无法更新待办".to_string())?
-        .update_todo(input)
-        .map_err(|error| error.to_string())?;
-    finish_todo_reminder(&app, reminders.inner(), &updated.id, true);
-    Ok(updated)
-}
-
-#[tauri::command]
-fn complete_todo(
-    id: String,
-    app: AppHandle,
-    storage: tauri::State<'_, StorageState>,
-    reminders: tauri::State<'_, TodoReminderStore>,
-) -> Result<Todo, String> {
-    let todo = storage
-        .lock()
-        .map_err(|_| "无法完成待办".to_string())?
-        .complete_todo(&id)
-        .map_err(|error| error.to_string())?;
-    finish_todo_reminder(&app, reminders.inner(), &id, true);
-    Ok(todo)
-}
-
-#[tauri::command]
-fn snooze_todo(
-    id: String,
-    minutes: i64,
-    app: AppHandle,
-    storage: tauri::State<'_, StorageState>,
-    reminders: tauri::State<'_, TodoReminderStore>,
-) -> Result<Todo, String> {
-    let todo = storage
-        .lock()
-        .map_err(|_| "无法稍后提醒".to_string())?
-        .snooze_todo(&id, minutes)
-        .map_err(|error| error.to_string())?;
-    finish_todo_reminder(&app, reminders.inner(), &id, true);
-    Ok(todo)
-}
-
-#[tauri::command]
-fn delete_todo(
-    id: String,
-    app: AppHandle,
-    storage: tauri::State<'_, StorageState>,
-    reminders: tauri::State<'_, TodoReminderStore>,
-) -> Result<bool, String> {
-    let deleted = storage
-        .lock()
-        .map_err(|_| "无法删除待办".to_string())?
-        .delete_todo(&id)
-        .map_err(|error| error.to_string())?;
-    if deleted {
-        finish_todo_reminder(&app, reminders.inner(), &id, true);
-    }
-    Ok(deleted)
-}
-
-#[tauri::command]
-fn clear_completed_todos(storage: tauri::State<'_, StorageState>) -> Result<usize, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法清空已完成待办".to_string())?
-        .clear_completed_todos()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn get_pending_todo_reminder(
-    reminders: tauri::State<'_, TodoReminderStore>,
-) -> Option<TodoReminderPayload> {
-    reminders
-        .lock()
-        .ok()
-        .and_then(|state| state.current.clone())
-}
-
-#[tauri::command]
-fn list_web_search_templates(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<WebSearchTemplate>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取网页搜索模板".to_string())?
-        .list_web_search_templates()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn save_web_search_template(
-    input: WebSearchTemplateInput,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<WebSearchTemplate, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存网页搜索模板".to_string())?
-        .upsert_web_search_template(input)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn delete_web_search_template(
-    id: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<bool, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法删除网页搜索模板".to_string())?
-        .delete_web_search_template(&id)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_exclusion_rules(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<ExclusionRule>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取排除规则".to_string())?
-        .list_exclusion_rules()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn save_exclusion_rule(
-    input: ExclusionRuleInput,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<ExclusionRule, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存排除规则".to_string())?
-        .upsert_exclusion_rule(input)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn delete_exclusion_rule(
-    id: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<bool, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法删除排除规则".to_string())?
-        .delete_exclusion_rule(&id)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn clear_recent_items(storage: tauri::State<'_, StorageState>) -> Result<usize, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法清空最近使用记录".to_string())?
-        .clear_recent_items()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn clear_query_selection_stats(storage: tauri::State<'_, StorageState>) -> Result<usize, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法清空查询词学习记录".to_string())?
-        .clear_query_selection_stats()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn clear_ranking_learning(storage: tauri::State<'_, StorageState>) -> Result<usize, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法清空智能排序学习数据".to_string())?
-        .clear_ranking_learning()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_pinned_results(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<PinnedResult>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取固定结果".to_string())?
-        .list_pinned_results()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn set_result_pinned(
-    input: PinnedResultInput,
-    pinned: bool,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Option<PinnedResult>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法更新固定结果".to_string())?
-        .set_result_pinned(input, pinned)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn delete_pinned_result(
-    result_id: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<bool, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法删除固定结果".to_string())?
-        .delete_pinned_result(&result_id)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_result_aliases(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<ResultAlias>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取结果 Alias".to_string())?
-        .list_result_aliases()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn save_result_alias(
-    input: ResultAliasInput,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<ResultAlias, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存结果 Alias".to_string())?
-        .upsert_result_alias(input)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn delete_result_alias(
-    normalized_alias: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<bool, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法删除结果 Alias".to_string())?
-        .delete_result_alias(&normalized_alias)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn set_startup_enabled(
-    enabled: bool,
-    app: AppHandle,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<(), String> {
-    let storage = storage
-        .lock()
-        .map_err(|_| "无法写入开机自启动设置".to_string())?;
-
-    apply_startup_enabled(&app, &storage, enabled)
-}
-
-#[tauri::command]
-fn export_config(storage: tauri::State<'_, StorageState>) -> Result<ConfigExportResult, String> {
-    let storage = storage.lock().map_err(|_| "无法导出配置".to_string())?;
-    let settings = storage
-        .export_settings(EXPORTABLE_SETTING_KEYS)
-        .map_err(|error| error.to_string())?;
-    let custom_commands = storage
-        .list_custom_commands()
-        .map_err(|error| error.to_string())?;
-    let phrases = storage.list_phrases().map_err(|error| error.to_string())?;
-    let web_search_templates = storage
-        .list_web_search_templates()
-        .map_err(|error| error.to_string())?;
-    let exclusion_rules = storage
-        .list_exclusion_rules()
-        .map_err(|error| error.to_string())?;
-    let export = ConfigExport {
-        version: 1,
-        product: "Easy Launcher".into(),
-        exported_at: current_timestamp(),
-        settings,
-        custom_commands,
-        phrases,
-        web_search_templates,
-        exclusion_rules,
-    };
-    let export_dir = storage_export_dir(&storage)?;
-    fs::create_dir_all(&export_dir).map_err(|error| format!("创建导出目录失败：{error}"))?;
-    let path = export_dir.join(format!(
-        "easy-launcher-config-{}.json",
-        export.exported_at.replace([':', '.'], "-")
-    ));
-    let content = serde_json::to_string_pretty(&export)
-        .map_err(|error| format!("序列化配置失败：{error}"))?;
-    fs::write(&path, content).map_err(|error| format!("写入配置失败：{error}"))?;
-
-    Ok(ConfigExportResult {
-        path: path.display().to_string(),
-        setting_count: export.settings.len(),
-    })
-}
-
-#[tauri::command]
-fn import_config(
-    path: String,
-    app: AppHandle,
-    storage: tauri::State<'_, StorageState>,
-    shortcut_status: tauri::State<'_, ShortcutStatusStore>,
-) -> Result<ConfigImportResult, String> {
-    let content =
-        fs::read_to_string(path.trim()).map_err(|error| format!("读取配置文件失败：{error}"))?;
-    let export: ConfigExport =
-        serde_json::from_str(&content).map_err(|error| format!("配置 JSON 无效：{error}"))?;
-
-    if export.version != 1 {
-        return Err(format!("不支持的配置版本：{}", export.version));
-    }
-
-    let allowed_keys = EXPORTABLE_SETTING_KEYS
-        .iter()
-        .copied()
-        .collect::<std::collections::HashSet<_>>();
-    let imported_shortcut = export.settings.get("launcher.shortcut").cloned();
-    let storage = storage.lock().map_err(|_| "无法导入配置".to_string())?;
-    let mut imported_count = 0;
-    let mut ignored_count = 0;
-
-    if let Some(shortcut) = imported_shortcut.as_deref() {
-        apply_launcher_shortcut(&app, &storage, shortcut_status.inner(), shortcut)?;
-        imported_count += 1;
-    }
-
-    for (key, value) in export.settings {
-        if allowed_keys.contains(key.as_str()) {
-            if key == "launcher.shortcut" {
-                continue;
-            }
-            let normalized_value = validate_import_setting(&key, &value)?;
-            if key == "startup.enabled" {
-                apply_startup_enabled(&app, &storage, normalized_value.trim() == "true")?;
-                imported_count += 1;
-                continue;
-            }
-            storage
-                .set_setting(&key, &normalized_value)
-                .map_err(|error| error.to_string())?;
-            imported_count += 1;
-        } else {
-            ignored_count += 1;
-        }
-    }
-
-    for command in export.custom_commands {
-        storage
-            .upsert_custom_command(CustomCommandInput {
-                id: Some(command.id),
-                name: command.name,
-                command_type: command.command_type,
-                target: command.target,
-            })
-            .map_err(|error| error.to_string())?;
-        imported_count += 1;
-    }
-
-    for phrase in export.phrases {
-        storage
-            .upsert_phrase(PhraseInput {
-                id: Some(phrase.id),
-                title: phrase.title,
-                text: phrase.text,
-            })
-            .map_err(|error| error.to_string())?;
-        imported_count += 1;
-    }
-
-    for template in export.web_search_templates {
-        storage
-            .upsert_web_search_template(WebSearchTemplateInput {
-                id: Some(template.id),
-                keyword: template.keyword,
-                name: template.name,
-                url_template: template.url_template,
-            })
-            .map_err(|error| error.to_string())?;
-        imported_count += 1;
-    }
-
-    for rule in export.exclusion_rules {
-        storage
-            .upsert_exclusion_rule(ExclusionRuleInput {
-                id: Some(rule.id),
-                match_type: rule.match_type,
-                pattern: rule.pattern,
-            })
-            .map_err(|error| error.to_string())?;
-        imported_count += 1;
-    }
-
-    Ok(ConfigImportResult {
-        imported_count,
-        ignored_count,
-    })
-}
-
-#[tauri::command]
-fn get_ai_config(storage: tauri::State<'_, StorageState>) -> Result<AiConfig, String> {
-    let storage = storage.lock().map_err(|_| "无法读取 AI 配置".to_string())?;
-
-    ai_config_from_translation_assistant(&storage)
-}
-
-#[tauri::command]
-fn set_ai_config(config: AiConfig, storage: tauri::State<'_, StorageState>) -> Result<(), String> {
-    let storage = storage.lock().map_err(|_| "无法写入 AI 配置".to_string())?;
-
-    let profiles = storage
-        .list_ai_model_profiles()
-        .map_err(|error| error.to_string())?;
-    let profile_index = profiles
-        .iter()
-        .position(|profile| profile.id == storage::DEFAULT_AI_MODEL_PROFILE_ID)
-        .or(if profiles.is_empty() { None } else { Some(0) })
-        .ok_or_else(|| "没有可写入的 AI 模型配置".to_string())?;
-    let profile = &profiles[profile_index];
-    storage
-        .upsert_ai_model_profile(AiModelProfileInput {
-            id: Some(profile.id.clone()),
-            provider_type: profile.provider_type.clone(),
-            name: profile.name.clone(),
-            base_url: config.base_url.trim().into(),
-            api_key: config.api_key.trim().into(),
-            model_name: config.model.trim().into(),
-            temperature: profile.temperature,
-            top_p: profile.top_p,
-            max_tokens: profile.max_tokens,
-            presence_penalty: profile.presence_penalty,
-            frequency_penalty: profile.frequency_penalty,
-            stream: profile.stream,
-            enabled: profile.enabled,
-            sort_order: profile.sort_order,
-        })
-        .map_err(|error| error.to_string())?;
-
-    Ok(())
-}
-
-#[tauri::command]
-fn list_ai_model_profiles(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<AiModelProfile>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取 AI 模型配置".to_string())?
-        .list_ai_model_profiles()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn save_ai_model_profile(
-    input: AiModelProfileInput,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<AiModelProfile, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存 AI 模型配置".to_string())?
-        .upsert_ai_model_profile(input)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn delete_ai_model_profile(
-    id: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<bool, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法删除 AI 模型配置".to_string())?
-        .delete_ai_model_profile(&id)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-async fn test_ai_model_profile(
-    id: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<String, String> {
-    let profile = {
-        let storage = storage
-            .lock()
-            .map_err(|_| "无法读取 AI 模型配置".to_string())?;
-        storage
-            .get_ai_model_profile(&id)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| "模型配置不存在".to_string())?
-    };
-    test_openai_compatible_profile(profile).await
-}
-
-#[tauri::command]
-async fn list_ai_models(base_url: String, api_key: String) -> Result<Vec<String>, String> {
-    list_openai_compatible_models(&base_url, &api_key).await
-}
-
-#[tauri::command]
-fn list_ai_providers(storage: tauri::State<'_, StorageState>) -> Result<Vec<AiProvider>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取 AI 供应商".to_string())?
-        .list_ai_providers()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn save_ai_provider(
-    input: AiProviderInput,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<AiProvider, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存 AI 供应商".to_string())?
-        .upsert_ai_provider(input)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn delete_ai_provider(id: String, storage: tauri::State<'_, StorageState>) -> Result<bool, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法删除 AI 供应商".to_string())?
-        .delete_ai_provider(&id)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_ai_provider_models(
-    provider_id: Option<String>,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<AiProviderModel>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取 AI 模型".to_string())?
-        .list_ai_provider_models(provider_id.as_deref())
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_enabled_ai_provider_models(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<AiProviderModel>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取已启用 AI 模型".to_string())?
-        .list_enabled_ai_provider_models()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
 async fn fetch_ai_provider_models(
     provider_id: String,
     storage: tauri::State<'_, StorageState>,
@@ -1397,292 +481,6 @@ async fn fetch_ai_provider_models(
     }
     storage
         .list_ai_provider_models(Some(&provider.id))
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn save_ai_provider_model(
-    input: AiProviderModelInput,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<AiProviderModel, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存 AI 模型".to_string())?
-        .upsert_ai_provider_model(input)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn set_ai_provider_model_enabled(
-    provider_id: String,
-    model_name: String,
-    enabled: bool,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<AiProviderModel, String> {
-    let storage = storage.lock().map_err(|_| "无法更新 AI 模型".to_string())?;
-    let existing = storage
-        .get_ai_provider_model(&provider_id, &model_name)
-        .map_err(|error| error.to_string())?;
-    storage
-        .upsert_ai_provider_model(AiProviderModelInput {
-            id: existing.as_ref().map(|model| model.id.clone()),
-            provider_id,
-            model_name,
-            enabled,
-            sort_order: existing.map(|model| model.sort_order).unwrap_or(0),
-        })
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_ai_assistants(storage: tauri::State<'_, StorageState>) -> Result<Vec<AiAssistant>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取 AI 助手".to_string())?
-        .list_ai_assistants()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn save_ai_assistant(
-    input: AiAssistantInput,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<AiAssistant, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存 AI 助手".to_string())?
-        .upsert_ai_assistant(input)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn set_ai_assistant_model(
-    assistant_id: String,
-    provider_id: String,
-    model_name: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<AiAssistant, String> {
-    let storage = storage
-        .lock()
-        .map_err(|_| "无法更新 AI 助手模型".to_string())?;
-    let assistant = storage
-        .get_ai_assistant(&assistant_id)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "助手不存在".to_string())?;
-    let provider = storage
-        .get_ai_provider(&provider_id)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "供应商不存在".to_string())?;
-    let model = storage
-        .get_ai_provider_model(&provider.id, &model_name)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "模型不存在".to_string())?;
-    if !provider.enabled || !model.enabled {
-        return Err("请先在 AI / 供应商模型 中启用这个模型".into());
-    }
-    let existing_profile = storage
-        .list_ai_model_profiles()
-        .map_err(|error| error.to_string())?
-        .into_iter()
-        .find(|profile| {
-            profile.base_url.trim() == provider.base_url.trim()
-                && profile.model_name == model.model_name
-        });
-    let profile = storage
-        .upsert_ai_model_profile(AiModelProfileInput {
-            id: Some(
-                existing_profile
-                    .as_ref()
-                    .map(|profile| profile.id.clone())
-                    .unwrap_or_else(|| {
-                        format!(
-                            "ai-model-profile:{}:{}",
-                            provider.id,
-                            urlencoding::encode(&model.model_name)
-                        )
-                    }),
-            ),
-            provider_type: provider.provider_type.clone(),
-            name: format!("{} / {}", provider.name, model.model_name),
-            base_url: provider.base_url.clone(),
-            api_key: provider.api_key.clone(),
-            model_name: model.model_name.clone(),
-            temperature: existing_profile
-                .as_ref()
-                .and_then(|profile| profile.temperature),
-            top_p: existing_profile.as_ref().and_then(|profile| profile.top_p),
-            max_tokens: existing_profile
-                .as_ref()
-                .and_then(|profile| profile.max_tokens),
-            presence_penalty: existing_profile
-                .as_ref()
-                .and_then(|profile| profile.presence_penalty),
-            frequency_penalty: existing_profile
-                .as_ref()
-                .and_then(|profile| profile.frequency_penalty),
-            stream: existing_profile
-                .as_ref()
-                .map(|profile| profile.stream)
-                .unwrap_or(true),
-            enabled: true,
-            sort_order: model.sort_order,
-        })
-        .map_err(|error| error.to_string())?;
-
-    storage
-        .upsert_ai_assistant(AiAssistantInput {
-            id: Some(assistant.id.clone()),
-            name: assistant.name,
-            icon: assistant.icon,
-            description: assistant.description,
-            model_profile_id: profile.id,
-            system_prompt: assistant.system_prompt,
-            enabled: assistant.enabled,
-            sort_order: assistant.sort_order,
-        })
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn delete_ai_assistant(
-    id: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<bool, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法删除 AI 助手".to_string())?
-        .delete_ai_assistant(&id)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_ai_selection_actions(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<AiSelectionAction>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取划词助手".to_string())?
-        .list_ai_selection_actions()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_visible_ai_selection_actions(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<AiSelectionAction>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取划词助手".to_string())?
-        .list_visible_ai_selection_actions()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn save_ai_selection_action(
-    input: AiSelectionActionInput,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<AiSelectionAction, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存划词助手设置".to_string())?
-        .upsert_ai_selection_action(input)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn set_ai_selection_action_model(
-    assistant_id: String,
-    provider_id: String,
-    model_name: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<AiSelectionAction, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法保存划词模型".to_string())?
-        .set_ai_selection_action_model(&assistant_id, &provider_id, &model_name)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn mark_ai_assistant_used(
-    id: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<(), String> {
-    storage
-        .lock()
-        .map_err(|_| "无法更新 AI 助手".to_string())?
-        .mark_ai_assistant_used(&id)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_ai_conversations(
-    assistant_id: Option<String>,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<AiConversation>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取 AI 会话".to_string())?
-        .list_ai_conversations(assistant_id.as_deref())
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn create_ai_conversation(
-    assistant_id: String,
-    title: Option<String>,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<AiConversation, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法创建 AI 会话".to_string())?
-        .create_ai_conversation(&assistant_id, title.as_deref().unwrap_or(""))
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn rename_ai_conversation(
-    id: String,
-    title: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<(), String> {
-    storage
-        .lock()
-        .map_err(|_| "无法重命名 AI 会话".to_string())?
-        .rename_ai_conversation(&id, &title)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn delete_ai_conversation(
-    id: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<bool, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法删除 AI 会话".to_string())?
-        .delete_ai_conversation(&id)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn list_ai_messages(
-    conversation_id: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<Vec<AiMessage>, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法读取 AI 消息".to_string())?
-        .list_ai_messages(&conversation_id)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn delete_ai_message(id: String, storage: tauri::State<'_, StorageState>) -> Result<bool, String> {
-    storage
-        .lock()
-        .map_err(|_| "无法删除 AI 消息".to_string())?
-        .delete_ai_message(&id)
         .map_err(|error| error.to_string())
 }
 
@@ -2150,62 +948,6 @@ fn ai_config_from_translation_assistant(storage: &Storage) -> Result<AiConfig, S
         model: profile.model_name,
         system_prompt: assistant.system_prompt,
     })
-}
-
-#[tauri::command]
-fn everything_status(storage: tauri::State<'_, StorageState>) -> Result<EverythingStatus, String> {
-    let storage = storage
-        .lock()
-        .map_err(|_| "无法读取 Everything 设置".to_string())?;
-    Ok(detect_everything_status(
-        storage
-            .get_setting("everything.exe.path")
-            .map_err(|error| error.to_string())?
-            .as_deref(),
-    ))
-}
-
-#[tauri::command]
-fn set_everything_exe_path(
-    path: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<EverythingStatus, String> {
-    let path = path.trim().to_string();
-    validate_everything_exe_path(&path)?;
-    let storage = storage
-        .lock()
-        .map_err(|_| "无法保存 Everything 路径".to_string())?;
-    storage
-        .set_setting("everything.exe.path", &path)
-        .map_err(|error| error.to_string())?;
-    Ok(detect_everything_status(Some(&path)))
-}
-
-#[tauri::command]
-fn get_everything_search_options(
-    storage: tauri::State<'_, StorageState>,
-) -> Result<EverythingSearchOptions, String> {
-    let storage = storage
-        .lock()
-        .map_err(|_| "无法读取 Everything 设置".to_string())?;
-    read_everything_search_options(&storage)
-}
-
-#[tauri::command]
-fn set_everything_search_options(
-    options: EverythingSearchOptions,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<(), String> {
-    let storage = storage
-        .lock()
-        .map_err(|_| "无法保存 Everything 设置".to_string())?;
-    write_bool_setting(&storage, "everything.search.full_path", options.full_path)?;
-    write_bool_setting(
-        &storage,
-        "everything.search.content",
-        options.search_content,
-    )?;
-    Ok(())
 }
 
 #[tauri::command]
@@ -2908,25 +1650,49 @@ fn search_cache_key(
     web_search_templates: &[WebSearchTemplate],
     exclusion_rules: &[ExclusionRule],
 ) -> String {
-    format!(
-        "q={}|src={}|w={}|everything={}|recent={}|learned={}|pinned={}|alias={}|cmd={}|phrase={}|web={}|exclude={}",
-        query.trim().to_lowercase(),
-        search_source_signature(sources),
-        search_weight_signature(weights),
-        everything_options_signature(everything_options),
-        recent_scores_signature(recent_scores),
-        query_selection_scores_signature(query_selection_scores),
-        recent_scores_signature(pinned_scores),
-        result_aliases_signature(result_aliases),
-        custom_commands_signature(custom_commands),
-        phrases_signature(phrases),
-        web_search_templates_signature(web_search_templates),
-        exclusion_rules_signature(exclusion_rules)
-    )
+    // 直接写入单个复用缓冲区，避免每个字段先 collect 成 Vec<String> 再 join、
+    // 以及外层 format! 收集 12 个 String 实参的多次中间分配。输出与旧实现逐字节一致，
+    // 由 search_cache_key_* / everything_options_change_search_cache_key 等测试锁定。
+    use std::fmt::Write as _;
+
+    let mut key = String::with_capacity(256);
+    let _ = write!(key, "q={}", query.trim().to_lowercase());
+    key.push_str("|src=");
+    append_search_source_signature(&mut key, sources);
+    key.push_str("|w=");
+    append_search_weight_signature(&mut key, weights);
+    key.push_str("|everything=");
+    append_everything_options_signature(&mut key, everything_options);
+    key.push_str("|recent=");
+    append_scores_signature(&mut key, recent_scores);
+    key.push_str("|learned=");
+    append_scores_signature(&mut key, query_selection_scores);
+    key.push_str("|pinned=");
+    append_scores_signature(&mut key, pinned_scores);
+    key.push_str("|alias=");
+    append_result_aliases_signature(&mut key, result_aliases);
+    key.push_str("|cmd=");
+    append_custom_commands_signature(&mut key, custom_commands);
+    key.push_str("|phrase=");
+    append_phrases_signature(&mut key, phrases);
+    key.push_str("|web=");
+    append_web_search_templates_signature(&mut key, web_search_templates);
+    key.push_str("|exclude=");
+    append_exclusion_rules_signature(&mut key, exclusion_rules);
+    key
 }
 
-fn search_source_signature(sources: &std::collections::HashSet<SearchSource>) -> String {
-    format!(
+// 以下 append_* 直接写入 search_cache_key 的缓冲区，输出与旧 *_signature 实现
+// （collect::<Vec<_>>() + join("|")）逐字节一致：用 `|` 作元素分隔符，即在除首个
+// 之外的每个元素前写入一个分隔符。
+
+fn append_search_source_signature(
+    key: &mut String,
+    sources: &std::collections::HashSet<SearchSource>,
+) {
+    use std::fmt::Write as _;
+    let _ = write!(
+        key,
         "{}{}{}{}{}{}{}{}",
         bool_digit(sources.contains(&SearchSource::Apps)),
         bool_digit(sources.contains(&SearchSource::Files)),
@@ -2936,11 +1702,13 @@ fn search_source_signature(sources: &std::collections::HashSet<SearchSource>) ->
         bool_digit(sources.contains(&SearchSource::Phrase)),
         bool_digit(sources.contains(&SearchSource::WebSearch)),
         bool_digit(sources.contains(&SearchSource::Tools))
-    )
+    );
 }
 
-fn search_weight_signature(settings: &SearchWeightSettings) -> String {
-    format!(
+fn append_search_weight_signature(key: &mut String, settings: &SearchWeightSettings) {
+    use std::fmt::Write as _;
+    let _ = write!(
+        key,
         "{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2}",
         settings.apps,
         settings.files,
@@ -2950,78 +1718,94 @@ fn search_weight_signature(settings: &SearchWeightSettings) -> String {
         settings.phrase,
         settings.web_search,
         settings.tools
-    )
+    );
 }
 
-fn everything_options_signature(options: &EverythingSearchOptions) -> String {
-    format!(
+fn append_everything_options_signature(key: &mut String, options: &EverythingSearchOptions) {
+    use std::fmt::Write as _;
+    let _ = write!(
+        key,
         "path={},content={}",
         bool_digit(options.full_path),
         bool_digit(options.search_content)
-    )
+    );
 }
 
-fn recent_scores_signature(scores: &HashMap<String, f32>) -> String {
+fn append_scores_signature(key: &mut String, scores: &HashMap<String, f32>) {
+    use std::fmt::Write as _;
     let mut entries = scores
         .iter()
         .map(|(id, score)| format!("{id}:{score:.3}"))
         .collect::<Vec<_>>();
     entries.sort();
-    entries.join("|")
+    for (index, entry) in entries.iter().enumerate() {
+        if index > 0 {
+            key.push('|');
+        }
+        let _ = write!(key, "{entry}");
+    }
 }
 
-fn query_selection_scores_signature(scores: &HashMap<String, f32>) -> String {
-    recent_scores_signature(scores)
+fn append_result_aliases_signature(key: &mut String, aliases: &[ResultAlias]) {
+    use std::fmt::Write as _;
+    for (index, alias) in aliases.iter().enumerate() {
+        if index > 0 {
+            key.push('|');
+        }
+        let _ = write!(
+            key,
+            "{}:{}:{}:{}",
+            alias.normalized_alias, alias.result_id, alias.kind, alias.updated_at
+        );
+    }
 }
 
-fn result_aliases_signature(aliases: &[ResultAlias]) -> String {
-    aliases
-        .iter()
-        .map(|alias| {
-            format!(
-                "{}:{}:{}:{}",
-                alias.normalized_alias, alias.result_id, alias.kind, alias.updated_at
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("|")
+fn append_custom_commands_signature(key: &mut String, commands: &[CustomCommand]) {
+    use std::fmt::Write as _;
+    for (index, command) in commands.iter().enumerate() {
+        if index > 0 {
+            key.push('|');
+        }
+        let _ = write!(key, "{}:{}", command.id, command.updated_at);
+    }
 }
 
-fn custom_commands_signature(commands: &[CustomCommand]) -> String {
-    commands
-        .iter()
-        .map(|command| format!("{}:{}", command.id, command.updated_at))
-        .collect::<Vec<_>>()
-        .join("|")
+fn append_phrases_signature(key: &mut String, phrases: &[Phrase]) {
+    use std::fmt::Write as _;
+    for (index, phrase) in phrases.iter().enumerate() {
+        if index > 0 {
+            key.push('|');
+        }
+        let _ = write!(
+            key,
+            "{}:{}:{}",
+            phrase.id, phrase.updated_at, phrase.use_count
+        );
+    }
 }
 
-fn phrases_signature(phrases: &[Phrase]) -> String {
-    phrases
-        .iter()
-        .map(|phrase| format!("{}:{}:{}", phrase.id, phrase.updated_at, phrase.use_count))
-        .collect::<Vec<_>>()
-        .join("|")
+fn append_web_search_templates_signature(key: &mut String, templates: &[WebSearchTemplate]) {
+    use std::fmt::Write as _;
+    for (index, template) in templates.iter().enumerate() {
+        if index > 0 {
+            key.push('|');
+        }
+        let _ = write!(
+            key,
+            "{}:{}:{}:{}",
+            template.id, template.keyword, template.updated_at, template.url_template
+        );
+    }
 }
 
-fn web_search_templates_signature(templates: &[WebSearchTemplate]) -> String {
-    templates
-        .iter()
-        .map(|template| {
-            format!(
-                "{}:{}:{}:{}",
-                template.id, template.keyword, template.updated_at, template.url_template
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("|")
-}
-
-fn exclusion_rules_signature(rules: &[ExclusionRule]) -> String {
-    rules
-        .iter()
-        .map(|rule| format!("{}:{}:{}", rule.id, rule.match_type, rule.updated_at))
-        .collect::<Vec<_>>()
-        .join("|")
+fn append_exclusion_rules_signature(key: &mut String, rules: &[ExclusionRule]) {
+    use std::fmt::Write as _;
+    for (index, rule) in rules.iter().enumerate() {
+        if index > 0 {
+            key.push('|');
+        }
+        let _ = write!(key, "{}:{}:{}", rule.id, rule.match_type, rule.updated_at);
+    }
 }
 
 fn bool_digit(value: bool) -> &'static str {
@@ -3123,100 +1907,6 @@ fn looks_like_file_query(query: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric())
 }
 
-#[tauri::command]
-fn execute_result(
-    result: SearchResult,
-    query: Option<String>,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<(), String> {
-    let record_selection = || -> Result<(), String> {
-        let Some(query) = query.as_deref() else {
-            return Ok(());
-        };
-        let route = parse_action_keyword_query(query);
-        let normalized_query = normalize_selection_query(&route.query);
-        storage
-            .lock()
-            .map_err(|_| "无法记录查询选择".to_string())?
-            .record_query_selection(&normalized_query, &result.id)
-            .map_err(|error| error.to_string())?;
-        Ok(())
-    };
-
-    match result.action {
-        ActionKind::LaunchApp => {
-            launch_app(&result.subtitle)?;
-            record_selection()?;
-            storage
-                .lock()
-                .map_err(|_| "无法记录最近使用".to_string())?
-                .record_recent_item(&result.id, "app", &result.title, &result.subtitle)
-                .map_err(|error| error.to_string())?;
-            Ok(())
-        }
-        ActionKind::OpenFile => {
-            launch_app(&result.subtitle)?;
-            record_selection()?;
-            storage
-                .lock()
-                .map_err(|_| "无法记录最近使用".to_string())?
-                .record_recent_item(&result.id, "file", &result.title, &result.subtitle)
-                .map_err(|error| error.to_string())?;
-            Ok(())
-        }
-        ActionKind::CopyText => {
-            write_text_clipboard(&result.subtitle, "复制文本失败")?;
-            record_selection()?;
-            if result.id.starts_with("phrase:") {
-                storage
-                    .lock()
-                    .map_err(|_| "无法记录快捷短语使用".to_string())?
-                    .mark_phrase_used(&result.id)
-                    .map_err(|error| error.to_string())?;
-            }
-            if result.id.starts_with("mark:") {
-                storage
-                    .lock()
-                    .map_err(|_| "无法记录划词记录使用".to_string())?
-                    .mark_selection_mark_used(&result.id)
-                    .map_err(|error| error.to_string())?;
-            }
-            Ok(())
-        }
-        ActionKind::RunCommand => {
-            if result.id.starts_with("custom-command:") {
-                run_custom_command(&result.subtitle)?;
-                record_selection()?;
-                storage
-                    .lock()
-                    .map_err(|_| "无法记录自定义命令使用".to_string())?
-                    .record_recent_item(
-                        &result.id,
-                        "custom-command",
-                        &result.title,
-                        &result.subtitle,
-                    )
-                    .map_err(|error| error.to_string())?;
-            } else {
-                run_system_command(&result.subtitle)?;
-                record_selection()?;
-            }
-            Ok(())
-        }
-        ActionKind::OpenUrl => {
-            open_url(&result.subtitle)?;
-            record_selection()?;
-            storage
-                .lock()
-                .map_err(|_| "无法记录网页搜索使用".to_string())?
-                .record_recent_item(&result.id, "web-search", &result.title, &result.subtitle)
-                .map_err(|error| error.to_string())?;
-            Ok(())
-        }
-        _ => Err("当前结果类型还不支持执行".into()),
-    }
-}
-
 fn run_system_command(command: &str) -> Result<(), String> {
     match command {
         "ms-settings:" => launch_app(command),
@@ -3286,160 +1976,218 @@ fn run_system_command(command: &str) -> Result<(), String> {
     }
 }
 
-fn run_custom_command(target: &str) -> Result<(), String> {
-    hidden_command("cmd")
-        .args(custom_command_launch_args(target))
+fn run_custom_command(command: &CustomCommand) -> Result<(), String> {
+    // 旧类型仍按参数化原生方式启动，不经 cmd，避免 shell 二次解释。script 是用户
+    // 明确保存的 shell 片段，单独写临时脚本文件后交给指定 shell 执行。
+    match command.command_type.as_str() {
+        "script" => run_script_custom_command(command),
+        "program" => launch::open_program(&command.target),
+        _ => launch::open_path_or_url(&command.target),
+    }
+}
+
+fn run_script_custom_command(command: &CustomCommand) -> Result<(), String> {
+    let script = command.target.trim();
+    if script.is_empty() {
+        return Err("脚本内容不能为空".into());
+    }
+
+    let shell = command.shell.as_deref().unwrap_or("cmd");
+    let extension = match shell {
+        "cmd" => "bat",
+        "powershell" | "pwsh" => "ps1",
+        _ => return Err("脚本 shell 只能是 cmd、powershell 或 pwsh".into()),
+    };
+    let temp_dir = std::env::temp_dir().join("EasyLauncher").join("scripts");
+    fs::create_dir_all(&temp_dir).map_err(|error| format!("创建临时脚本目录失败：{error}"))?;
+    let path = temp_dir.join(format!("script-{}.{}", random_script_id(), extension));
+    fs::write(&path, script).map_err(|error| format!("写入临时脚本失败：{error}"))?;
+
+    let (program, args) = script_shell_command(
+        &path,
+        command.shell.as_deref(),
+        command.keep_window,
+        command.execution_policy.as_deref(),
+    )?;
+    new_console_command(&program)
+        .args(args)
         .spawn()
         .map(|_| ())
-        .map_err(|error| format!("执行自定义命令失败：{error}"))
+        .map_err(|error| format!("启动脚本失败：{error}"))
+}
+
+fn random_script_id() -> String {
+    let millis = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default();
+    format!("{millis:x}-{:x}", rand::random::<u64>())
+}
+
+fn script_shell_command(
+    path: &Path,
+    shell: Option<&str>,
+    keep_window: Option<bool>,
+    execution_policy: Option<&str>,
+) -> Result<(String, Vec<String>), String> {
+    let shell = shell.unwrap_or("cmd");
+    let keep_window = keep_window.unwrap_or(true);
+    let path_text = path.display().to_string();
+
+    match shell {
+        "cmd" => Ok((
+            "cmd.exe".into(),
+            vec![if keep_window { "/K" } else { "/C" }.into(), path_text],
+        )),
+        "powershell" | "pwsh" => {
+            let mut args = Vec::new();
+            if keep_window {
+                args.push("-NoExit".into());
+            }
+            match execution_policy.unwrap_or("remoteSigned") {
+                "default" => {}
+                "remoteSigned" => {
+                    args.push("-ExecutionPolicy".into());
+                    args.push("RemoteSigned".into());
+                }
+                "bypass" => {
+                    args.push("-ExecutionPolicy".into());
+                    args.push("Bypass".into());
+                }
+                _ => return Err("PowerShell 执行策略只能是 default、remoteSigned 或 bypass".into()),
+            }
+            args.push("-File".into());
+            args.push(path_text);
+            Ok((
+                if shell == "powershell" {
+                    "powershell.exe".into()
+                } else {
+                    "pwsh.exe".into()
+                },
+                args,
+            ))
+        }
+        _ => Err("脚本 shell 只能是 cmd、powershell 或 pwsh".into()),
+    }
 }
 
 fn open_url(url: &str) -> Result<(), String> {
-    hidden_command("cmd")
-        .args(open_url_launch_args(url))
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("打开网页失败：{error}"))
+    launch::open_path_or_url(url)
 }
 
-fn custom_command_launch_args(target: &str) -> Vec<String> {
-    vec!["/C".into(), "start".into(), "".into(), target.into()]
-}
-
-fn open_url_launch_args(url: &str) -> Vec<String> {
-    vec!["/C".into(), "start".into(), "".into(), url.into()]
-}
-
-#[tauri::command]
-fn open_parent_dir(path: String) -> Result<(), String> {
-    let parent = parent_dir_target(Path::new(&path))?;
-
-    Command::new("explorer")
-        .arg(parent)
-        .spawn()
-        .map_err(|error| format!("打开所在目录失败：{error}"))?;
-
-    Ok(())
-}
-
-#[tauri::command]
-fn reveal_path(path: String) -> Result<(), String> {
-    let target = Path::new(&path);
-    if !target.exists() {
-        return Err("路径不存在，无法在资源管理器中选中".into());
+fn validate_path_input_inner(path: &str, accepts: &[String]) -> PathValidationStatus {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || is_url_like(trimmed) {
+        return path_validation_ok();
     }
 
-    Command::new("explorer")
-        .arg(format!("/select,{}", target.display()))
-        .spawn()
-        .map_err(|error| format!("在资源管理器中选中失败：{error}"))?;
+    let lower_accepts = accepts
+        .iter()
+        .map(|accept| accept.to_ascii_lowercase())
+        .collect::<HashSet<_>>();
+    let target = Path::new(trimmed);
 
-    Ok(())
+    match fs::metadata(target) {
+        Ok(metadata) => {
+            if lower_accepts.contains("program") && !lower_accepts.contains("path") {
+                if !metadata.is_file() {
+                    return path_validation_warning("需要选择可执行文件");
+                }
+                if !trimmed.to_ascii_lowercase().ends_with(".exe") {
+                    return path_validation_warning("程序路径通常应为 .exe 文件");
+                }
+            }
+
+            if lower_accepts.contains("json") {
+                if !metadata.is_file() {
+                    return path_validation_warning("需要选择 JSON 文件");
+                }
+                if !trimmed.to_ascii_lowercase().ends_with(".json") {
+                    return path_validation_warning("文件扩展名应为 .json");
+                }
+            }
+
+            path_validation_ok()
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            path_validation_warning("路径不存在")
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            path_validation_warning("无权限访问该路径")
+        }
+        Err(error) => path_validation_warning(&format!("无法读取路径：{error}")),
+    }
 }
 
-#[tauri::command]
-fn delete_path(path: String) -> Result<(), String> {
-    let target = Path::new(&path);
-    if !target.exists() {
-        return Err("路径不存在，无法删除".into());
+fn path_validation_ok() -> PathValidationStatus {
+    PathValidationStatus {
+        ok: true,
+        message: String::new(),
     }
-
-    if target.is_dir() {
-        fs::remove_dir_all(target).map_err(|error| format!("删除目录失败：{error}"))?;
-    } else {
-        fs::remove_file(target).map_err(|error| format!("删除文件失败：{error}"))?;
-    }
-
-    Ok(())
 }
 
-#[tauri::command]
-fn copy_file_to_clipboard(path: String) -> Result<(), String> {
-    let target = Path::new(&path);
-    if !target.exists() {
-        return Err("路径不存在，无法复制文件本体".into());
+fn path_validation_warning(message: &str) -> PathValidationStatus {
+    PathValidationStatus {
+        ok: false,
+        message: message.into(),
     }
-
-    hidden_command("powershell")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            "Set-Clipboard -LiteralPath $args[0]",
-            &path,
-        ])
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("复制文件本体失败：{error}"))
 }
 
-#[tauri::command]
-fn open_with_dialog(path: String) -> Result<(), String> {
-    let target = Path::new(&path);
-    if !target.exists() {
-        return Err("路径不存在，无法打开“打开方式”".into());
-    }
-
-    Command::new("rundll32.exe")
-        .arg("shell32.dll,OpenAs_RunDLL")
-        .arg(path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("打开方式失败：{error}"))
-}
-
-#[tauri::command]
-fn open_terminal_at_path(path: String) -> Result<(), String> {
-    let directory = parent_dir_target(Path::new(&path))?;
-    Command::new("wt")
-        .arg("-d")
-        .arg(&directory)
-        .spawn()
-        .or_else(|_| {
-            Command::new("cmd")
-                .arg("/K")
-                .arg(format!("cd /d {}", directory.display()))
-                .spawn()
+fn is_url_like(value: &str) -> bool {
+    value
+        .split_once("://")
+        .map(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
         })
-        .map(|_| ())
-        .map_err(|error| format!("打开终端失败：{error}"))
+        .unwrap_or(false)
 }
 
-#[tauri::command]
-fn open_configured_editor(
-    path: String,
-    storage: tauri::State<'_, StorageState>,
-) -> Result<(), String> {
-    let target = Path::new(&path);
-    if !target.exists() {
-        return Err("路径不存在，无法用配置编辑器打开".into());
+/// 拒绝删除高风险路径：盘符根（`C:\`）与系统关键目录（Windows、Program Files 等）
+/// 及其本身。纯函数，便于单测；按规范化的小写形式比较，兼容正反斜杠与尾随分隔符。
+fn reject_dangerous_deletion(path: &str) -> Result<(), String> {
+    let normalized = path.trim().replace('/', "\\");
+    let trimmed = normalized.trim_end_matches('\\');
+
+    // 盘符根：空、`C:`、`C:\`(trim 后变 `C:`) 这类只剩盘符的路径。
+    let is_drive_root =
+        trimmed.is_empty() || (trimmed.len() == 2 && trimmed.ends_with(':')) || trimmed == "\\";
+
+    if is_drive_root {
+        return Err("出于安全考虑，不允许删除盘符根目录".into());
     }
 
-    let setting_key = if target.is_dir() {
-        "folder.editor.path"
-    } else {
-        "file.editor.path"
-    };
-    let editor_path = storage
-        .lock()
-        .map_err(|_| "无法读取编辑器设置".to_string())?
-        .get_setting(setting_key)
-        .map_err(|error| error.to_string())?
-        .unwrap_or_default();
-    let editor_path = editor_path.trim();
-    if editor_path.is_empty() {
-        return Err("尚未配置对应编辑器路径".into());
-    }
-    if !Path::new(editor_path).exists() {
-        return Err("配置的编辑器路径不存在".into());
+    // UNC：只拒绝服务器根（`\\server`）与共享根（`\\server\share`），更深层的具体
+    // 文件/目录（`\\server\share\folder\file`）允许删除——否则网络共享上的搜索结果
+    // 无法删除。剥掉前导 `\\` 后按 `\` 切分计数：≤2 段即落在根/共享根层级。
+    if let Some(rest) = trimmed.strip_prefix("\\\\") {
+        let depth = rest.split('\\').filter(|part| !part.is_empty()).count();
+        if depth <= 2 {
+            return Err("出于安全考虑，不允许删除网络共享根目录".into());
+        }
     }
 
-    Command::new(editor_path)
-        .arg(path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("配置编辑器打开失败：{error}"))
+    let lower = trimmed.to_lowercase();
+    // 去掉盘符前缀后比较关键目录，兼容任意盘符。
+    let without_drive = lower
+        .split_once(':')
+        .map(|(_, rest)| rest)
+        .unwrap_or(lower.as_str())
+        .trim_start_matches('\\');
+
+    const PROTECTED_DIRS: [&str; 6] = [
+        "windows",
+        "program files",
+        "program files (x86)",
+        "programdata",
+        "users",
+        "system volume information",
+    ];
+
+    if PROTECTED_DIRS.contains(&without_drive) {
+        return Err("出于安全考虑，不允许删除系统关键目录".into());
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -3614,68 +2362,8 @@ fn show_native_context_menu_inner(_target: &Path, _window: &tauri::Window) -> Re
     Err("Windows 原生菜单仅支持 Windows".into())
 }
 
-#[tauri::command]
-fn set_quick_access(path: String, pinned: bool) -> Result<(), String> {
-    let target = Path::new(&path);
-    if !target.exists() {
-        return Err("路径不存在，无法更新快速访问".into());
-    }
-    if !target.is_dir() {
-        return Err("仅目录支持添加到或移除出快速访问".into());
-    }
-
-    let verb = if pinned { "pintohome" } else { "unpinfromhome" };
-    hidden_command("powershell")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            "$shell = New-Object -ComObject Shell.Application; $folder = $shell.Namespace($args[0]); if ($null -eq $folder) { throw 'folder unavailable' }; $item = $folder.Self; if ($null -eq $item) { throw 'folder item unavailable' }; $item.InvokeVerb($args[1])",
-            &path,
-            verb,
-        ])
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("快速访问更新失败：{error}"))
-}
-
-#[tauri::command]
-fn open_shortcut_target_parent(path: String) -> Result<(), String> {
-    if !path.to_lowercase().ends_with(".lnk") {
-        return Err("仅 .lnk 快捷方式支持打开目标所在目录".into());
-    }
-
-    open_shortcut_target_parent_inner(&path)
-}
-
-#[tauri::command]
-fn run_app_as_different_user(path: String, username: String) -> Result<(), String> {
-    let username = username.trim();
-    if username.is_empty() {
-        return Err("用户名不能为空".into());
-    }
-
-    Command::new("runas")
-        .arg(format!("/user:{username}"))
-        .arg(path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("以其他用户运行失败：{error}"))
-}
-
-#[tauri::command]
-fn copy_path(path: String) -> Result<(), String> {
-    write_text_clipboard(&path, "复制路径失败")
-}
-
 fn write_text_clipboard(text: &str, error_context: &str) -> Result<(), String> {
     set_clipboard_string(text).map_err(|error| format!("{error_context}：{error}"))
-}
-
-#[tauri::command]
-fn run_app_as_admin(path: String) -> Result<(), String> {
-    run_path_as_admin(&path)
 }
 
 fn parent_dir_target(target: &Path) -> Result<PathBuf, String> {
@@ -3848,6 +2536,52 @@ fn apply_named_shortcut(
     }
 }
 
+fn unregister_recording_shortcut(
+    app: &AppHandle,
+    shortcut_status: &ShortcutStatusStore,
+) -> Result<(), String> {
+    let status = shortcut_status
+        .lock()
+        .map_err(|_| "无法读取快捷键状态".to_string())?
+        .clone();
+
+    if !status.registered {
+        return Ok(());
+    }
+
+    let shortcut = parse_shortcut_label(&status.shortcut)?;
+    app.global_shortcut()
+        .unregister(shortcut)
+        .map_err(|error| format!("临时注销快捷键失败：{error}"))
+}
+
+fn restore_recording_shortcut(
+    app: &AppHandle,
+    shortcut_status: &ShortcutStatusStore,
+) -> Result<(), String> {
+    let status = shortcut_status
+        .lock()
+        .map_err(|_| "无法读取快捷键状态".to_string())?
+        .clone();
+
+    if !status.registered {
+        return Ok(());
+    }
+
+    let shortcut = parse_shortcut_label(&status.shortcut)?;
+    app.global_shortcut()
+        .register(shortcut)
+        .or_else(|error| {
+            let already_registered = error.to_string().to_lowercase().contains("already");
+            if already_registered {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })
+        .map_err(|error| format!("恢复快捷键注册失败：{error}"))
+}
+
 fn validate_import_setting(key: &str, value: &str) -> Result<String, String> {
     normalize_setting_value(key, value).map(|value| {
         if key == "slash.board.scopes" {
@@ -3942,80 +2676,68 @@ fn validate_setting_value(key: &str, value: &str) -> Result<(), String> {
         "updates.check.last_checked_at"
         | "updates.check.last_seen_tag"
         | "updates.check.dismissed_tag" => Ok(()),
+        "ai.prompt.custom_templates" => validate_custom_ai_prompt_templates(value),
         "file.editor.path" | "folder.editor.path" => validate_optional_existing_path(value),
         "everything.exe.path" => validate_everything_exe_path(value),
         _ => Ok(()),
     }
 }
 
-fn apply_startup_enabled(app: &AppHandle, storage: &Storage, enabled: bool) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        let exe_path =
-            std::env::current_exe().map_err(|error| format!("无法获取当前程序路径：{error}"))?;
-        if enabled {
-            run_startup_registry_command(&startup_registry_args(
-                true,
-                exe_path.to_string_lossy().as_ref(),
-            ))?;
-        } else {
-            let _ = run_startup_registry_command(&startup_registry_args(false, ""));
+fn validate_custom_ai_prompt_templates(value: &str) -> Result<(), String> {
+    let parsed: serde_json::Value = serde_json::from_str(value)
+        .map_err(|error| format!("ai.prompt.custom_templates 必须是 JSON 数组：{error}"))?;
+    let templates = parsed
+        .as_array()
+        .ok_or_else(|| "ai.prompt.custom_templates 必须是 JSON 数组".to_string())?;
+    if templates.len() > CUSTOM_AI_PROMPT_TEMPLATE_LIMIT {
+        return Err(format!(
+            "ai.prompt.custom_templates 最多 {CUSTOM_AI_PROMPT_TEMPLATE_LIMIT} 个模板"
+        ));
+    }
+
+    let mut seen_ids = HashSet::new();
+    let mut seen_labels = HashSet::new();
+    for template in templates {
+        let object = template
+            .as_object()
+            .ok_or_else(|| "ai.prompt.custom_templates 模板项必须是对象".to_string())?;
+        let id = object
+            .get("id")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .unwrap_or("");
+        let label = object
+            .get("label")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .unwrap_or("");
+        let prompt = object
+            .get("prompt")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .unwrap_or("");
+        if id.is_empty() || label.is_empty() || prompt.is_empty() {
+            return Err("ai.prompt.custom_templates 模板项必须包含 id、label 和 prompt".into());
         }
-
-        storage
-            .set_setting("startup.enabled", if enabled { "true" } else { "false" })
-            .map_err(|error| error.to_string())?;
-        let _ = app;
-        Ok(())
+        if label.chars().count() > AI_PROMPT_TEMPLATE_LABEL_MAX_CHARS {
+            return Err(format!(
+                "ai.prompt.custom_templates 模板名称最多 {AI_PROMPT_TEMPLATE_LABEL_MAX_CHARS} 个字符"
+            ));
+        }
+        if prompt.chars().count() > AI_PROMPT_TEMPLATE_PROMPT_MAX_CHARS {
+            return Err(format!(
+                "ai.prompt.custom_templates 模板内容最多 {AI_PROMPT_TEMPLATE_PROMPT_MAX_CHARS} 个字符"
+            ));
+        }
+        if !seen_ids.insert(id.to_string()) {
+            return Err("ai.prompt.custom_templates 模板 id 不能重复".into());
+        }
+        if !seen_labels.insert(label.to_lowercase()) {
+            return Err("ai.prompt.custom_templates 模板名称不能重复".into());
+        }
     }
 
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-        let _ = storage;
-        Err("当前平台暂不支持开机自启动设置".into())
-    }
-}
-
-fn startup_registry_args(enabled: bool, exe_path: &str) -> Vec<String> {
-    if enabled {
-        vec![
-            "add".into(),
-            STARTUP_RUN_KEY.into(),
-            "/v".into(),
-            STARTUP_VALUE_NAME.into(),
-            "/t".into(),
-            "REG_SZ".into(),
-            "/d".into(),
-            format!("\"{exe_path}\""),
-            "/f".into(),
-        ]
-    } else {
-        vec![
-            "delete".into(),
-            STARTUP_RUN_KEY.into(),
-            "/v".into(),
-            STARTUP_VALUE_NAME.into(),
-            "/f".into(),
-        ]
-    }
-}
-
-#[cfg(windows)]
-fn run_startup_registry_command(args: &[String]) -> Result<(), String> {
-    let output = hidden_command("reg")
-        .args(args)
-        .output()
-        .map_err(|error| format!("执行注册表命令失败：{error}"))?;
-
-    if output.status.success() {
-        Ok(())
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let message = if stderr.is_empty() { stdout } else { stderr };
-        Err(format!("更新开机自启动失败：{message}"))
-    }
+    Ok(())
 }
 
 fn storage_export_dir(storage: &Storage) -> Result<std::path::PathBuf, String> {
@@ -4041,84 +2763,6 @@ fn parse_utc_time(value: &str) -> Result<DateTime<Utc>, String> {
     DateTime::parse_from_rfc3339(value.trim())
         .map(|value| value.with_timezone(&Utc))
         .map_err(|_| "时间格式无效".into())
-}
-
-#[tauri::command]
-fn open_everything_download() -> Result<(), String> {
-    hidden_command("cmd")
-        .args(["/C", "start", "", "https://www.voidtools.com/downloads/"])
-        .spawn()
-        .map_err(|error| format!("打开 Everything 下载页失败：{error}"))?;
-
-    Ok(())
-}
-
-fn parse_shortcut_label(shortcut: &str) -> Result<Shortcut, String> {
-    normalize_shortcut_label(shortcut)?
-        .parse::<Shortcut>()
-        .map_err(|error| format!("快捷键格式无效：{error}"))
-}
-
-fn normalize_shortcut_label(shortcut: &str) -> Result<String, String> {
-    let parts = shortcut
-        .split('+')
-        .map(|part| part.trim())
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>();
-
-    if parts.len() < 2 {
-        return Err("快捷键至少需要一个修饰键和一个按键，例如 Alt+1".into());
-    }
-
-    let mut normalized = Vec::new();
-    let mut has_modifier = false;
-    for part in parts {
-        let token = match part.to_lowercase().as_str() {
-            "ctrl" | "control" => {
-                has_modifier = true;
-                "Ctrl".to_string()
-            }
-            "alt" | "option" => {
-                has_modifier = true;
-                "Alt".to_string()
-            }
-            "shift" => {
-                has_modifier = true;
-                "Shift".to_string()
-            }
-            "super" | "win" | "cmd" | "command" => {
-                has_modifier = true;
-                "Super".to_string()
-            }
-            "space" => "Space".to_string(),
-            key if key.len() == 1 => key.to_uppercase(),
-            key if key.starts_with('f') && key[1..].parse::<u8>().is_ok() => key.to_uppercase(),
-            key => {
-                let mut chars = key.chars();
-                match chars.next() {
-                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                    None => String::new(),
-                }
-            }
-        };
-        normalized.push(token);
-    }
-
-    if !has_modifier {
-        return Err("快捷键至少需要 Ctrl、Alt、Shift 或 Win 中的一个修饰键".into());
-    }
-
-    Ok(normalized.join("+"))
-}
-
-fn shortcut_display(shortcut: &str) -> String {
-    normalize_shortcut_label(shortcut).unwrap_or_else(|_| shortcut.trim().to_string())
-}
-
-fn shortcut_matches_label(shortcut: &Shortcut, label: &str) -> bool {
-    parse_shortcut_label(label)
-        .map(|configured| configured == *shortcut)
-        .unwrap_or(false)
 }
 
 fn bool_setting(storage: &Storage, key: &str, default: bool) -> Result<bool, String> {
@@ -4278,55 +2922,6 @@ fn validate_tool_menu_alias(value: &str) -> Result<(), String> {
         return Err("快捷入口不能使用已有快捷指令".into());
     }
     Ok(())
-}
-
-#[derive(Deserialize, Serialize)]
-struct SlashBoardScopeSetting {
-    id: String,
-    #[serde(default = "default_true")]
-    visible: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-fn normalize_slash_board_scope_settings(value: &str) -> String {
-    let Ok(settings) = serde_json::from_str::<Vec<SlashBoardScopeSetting>>(value.trim()) else {
-        return DEFAULT_SLASH_BOARD_SCOPE_SETTINGS.into();
-    };
-
-    let known_ids = SLASH_BOARD_SCOPE_IDS
-        .iter()
-        .copied()
-        .collect::<HashSet<_>>();
-    let mut seen_ids = HashSet::new();
-    let mut normalized = Vec::new();
-
-    for setting in settings {
-        if !known_ids.contains(setting.id.as_str()) || !seen_ids.insert(setting.id.clone()) {
-            continue;
-        }
-        normalized.push(SlashBoardScopeSetting {
-            id: setting.id,
-            visible: setting.visible,
-        });
-    }
-
-    for id in SLASH_BOARD_SCOPE_IDS {
-        if seen_ids.insert(id.to_string()) {
-            normalized.push(SlashBoardScopeSetting {
-                id: id.into(),
-                visible: true,
-            });
-        }
-    }
-
-    if normalized.iter().all(|setting| !setting.visible) {
-        return DEFAULT_SLASH_BOARD_SCOPE_SETTINGS.into();
-    }
-
-    serde_json::to_string(&normalized).unwrap_or_else(|_| DEFAULT_SLASH_BOARD_SCOPE_SETTINGS.into())
 }
 
 fn parse_password_length(value: &str) -> Result<usize, String> {
@@ -4538,7 +3133,10 @@ fn restore_search_window(
         .ok()
         .and_then(|stored_position| *stored_position);
     disable_native_window_frame(window);
-    let _ = window.set_size(PhysicalSize::new(SEARCH_WINDOW_WIDTH, SEARCH_WINDOW_HEIGHT));
+    let _ = window.set_size(LogicalSize::new(
+        SEARCH_WINDOW_WIDTH as f64,
+        SEARCH_WINDOW_HEIGHT as f64,
+    ));
     match position {
         // Restore the position the user last left the launcher at (recorded when
         // they hide it or open settings, and persisted across restarts).
@@ -4674,6 +3272,7 @@ fn disable_native_window_frame(window: &tauri::WebviewWindow) {
     // there instead of looking like it vanished into the tray.
     let _ = window.set_skip_taskbar(!settings_panel_is_open(window.app_handle()));
     disable_windows_corner_frame(window);
+    disable_windows_system_menu(window);
 }
 
 #[cfg(windows)]
@@ -4697,6 +3296,148 @@ fn disable_windows_corner_frame(window: &tauri::WebviewWindow) {
 
 #[cfg(not(windows))]
 fn disable_windows_corner_frame(_window: &tauri::WebviewWindow) {}
+
+#[cfg(windows)]
+fn disable_windows_system_menu(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_SYSMENU,
+    };
+
+    if let Ok(hwnd) = window.hwnd() {
+        let hwnd = hwnd.0 as HWND;
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let next_style = style & !(WS_SYSMENU as isize);
+            if next_style != style {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
+                let _ = SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                );
+            }
+        }
+        if window.label() == "main" {
+            install_windows_system_menu_guard(hwnd);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn disable_windows_system_menu(_window: &tauri::WebviewWindow) {}
+
+#[cfg(windows)]
+fn install_windows_system_menu_guard(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWLP_WNDPROC,
+    };
+
+    let hwnd_value = hwnd as isize;
+    let installed_hwnd = MAIN_SYSTEM_MENU_GUARD_HWND.load(Ordering::SeqCst);
+    if installed_hwnd != 0 && installed_hwnd != hwnd_value {
+        return;
+    }
+
+    unsafe {
+        let guard_wndproc = windows_system_menu_guard_wndproc as *const () as usize as isize;
+        let current_wndproc = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+        if current_wndproc == guard_wndproc {
+            return;
+        }
+        if current_wndproc == 0 {
+            return;
+        }
+
+        let previous_wndproc = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, guard_wndproc);
+        if GetWindowLongPtrW(hwnd, GWLP_WNDPROC) != guard_wndproc {
+            return;
+        }
+
+        let original_wndproc = if previous_wndproc != 0 {
+            previous_wndproc
+        } else {
+            current_wndproc
+        };
+
+        MAIN_SYSTEM_MENU_ORIGINAL_WNDPROC.store(original_wndproc, Ordering::SeqCst);
+        MAIN_SYSTEM_MENU_GUARD_HWND.store(hwnd_value, Ordering::SeqCst);
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn windows_system_menu_guard_wndproc(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows_sys::Win32::Foundation::WPARAM,
+    lparam: windows_sys::Win32::Foundation::LPARAM,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_MENU, VK_SPACE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, SC_KEYMENU, WM_SYSCOMMAND, WM_SYSKEYDOWN, WNDPROC,
+    };
+
+    let recording_app = SHORTCUT_RECORDING_APP_HANDLE
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone());
+
+    // Capture Alt+Space at WM_SYSKEYDOWN level and forward to WebView as synthetic keydown
+    // SAFETY: Alt+Space gets pre-processed as WM_SYSKEYDOWN before it can reach the WebView's
+    // JavaScript keydown listener. We intercept it here and emit it as a Tauri event so the
+    // shortcut recorder can capture it.
+    if recording_app.is_some() && msg == WM_SYSKEYDOWN && wparam == VK_SPACE as usize {
+        let alt_pressed = unsafe { GetKeyState(VK_MENU as i32) } < 0;
+        if alt_pressed {
+            if let Some(app_handle) = recording_app.as_ref() {
+                let _ = app_handle.emit(
+                    "shortcut-recorder-key",
+                    serde_json::json!({
+                        "key": "Space",
+                        "ctrlKey": false,
+                        "altKey": true,
+                        "shiftKey": false,
+                        "metaKey": false,
+                    }),
+                );
+                return 0; // Consume the event
+            }
+        }
+    }
+
+    // Only block the system menu while recording shortcuts. In normal use, let
+    // Windows/Tauri handle SC_KEYMENU so the guard cannot interfere with global
+    // shortcut delivery or system menu behavior.
+    if recording_app.is_some() && msg == WM_SYSCOMMAND && (wparam & 0xfff0) == SC_KEYMENU as usize {
+        if let Some(app_handle) = recording_app.as_ref() {
+            let _ = app_handle.emit(
+                "shortcut-recorder-key",
+                serde_json::json!({
+                    "key": "Space",
+                    "ctrlKey": false,
+                    "altKey": true,
+                    "shiftKey": false,
+                    "metaKey": false,
+                }),
+            );
+        }
+
+        return 0;
+    }
+
+    let original_wndproc = MAIN_SYSTEM_MENU_ORIGINAL_WNDPROC.load(Ordering::SeqCst);
+    if original_wndproc == 0 {
+        return 0;
+    }
+
+    let original_wndproc = unsafe { std::mem::transmute::<isize, WNDPROC>(original_wndproc) };
+    unsafe { CallWindowProcW(original_wndproc, hwnd, msg, wparam, lparam) }
+}
 
 fn check_everything_from_tray(app: &AppHandle) {
     let status = app
@@ -5125,6 +3866,7 @@ pub fn run() {
             open_terminal_at_path,
             open_update_release_page,
             import_config,
+            preview_config_import,
             open_everything_download,
             reveal_path,
             rename_ai_conversation,
@@ -5136,6 +3878,8 @@ pub fn run() {
             search_with_recents,
             send_ai_chat_message,
             send_ai_selection_message,
+            begin_shortcut_recording,
+            finish_shortcut_recording,
             set_ai_shortcut,
             set_ai_provider_model_enabled,
             set_quick_access,
@@ -5149,6 +3893,7 @@ pub fn run() {
             set_everything_exe_path,
             set_everything_search_options,
             set_startup_enabled,
+            validate_path_input,
             hide_main_window,
             hide_selection_window,
             show_ai_settings_window,
@@ -5164,6 +3909,7 @@ pub fn run() {
             save_ai_model_profile,
             save_ai_provider,
             save_ai_provider_model,
+            delete_ai_provider_model,
             save_ai_selection_action,
             set_ai_assistant_model,
             set_ai_selection_action_model,
@@ -5175,6 +3921,7 @@ pub fn run() {
             list_selection_marks,
             save_selection_mark,
             delete_selection_mark,
+            update_selection_mark,
             clear_selection_marks,
             set_selection_mark_limit,
             list_todos,
@@ -5203,25 +3950,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn custom_command_launch_args_open_target_through_start() {
-        let args = custom_command_launch_args("https://example.com/docs");
+    fn reject_dangerous_deletion_blocks_roots_and_system_dirs() {
+        // 盘符根 / UNC 根。
+        assert!(reject_dangerous_deletion(r"C:\").is_err());
+        assert!(reject_dangerous_deletion("C:").is_err());
+        assert!(reject_dangerous_deletion(r"c:\").is_err());
+        assert!(reject_dangerous_deletion(r"D:/").is_err());
 
-        assert_eq!(args, vec!["/C", "start", "", "https://example.com/docs"]);
-    }
+        // UNC 服务器根 / 共享根拒绝，更深层具体路径放行。
+        assert!(reject_dangerous_deletion(r"\\server").is_err());
+        assert!(reject_dangerous_deletion(r"\\server\share").is_err());
+        assert!(reject_dangerous_deletion(r"\\server\share\").is_err());
+        assert!(reject_dangerous_deletion(r"\\server\share\folder\file.txt").is_ok());
 
-    #[test]
-    fn open_url_launch_args_open_web_search_through_start() {
-        let args = open_url_launch_args("https://example.com/search?q=rust%20tauri");
+        // 系统关键目录（任意盘符、大小写、尾随分隔符）。
+        assert!(reject_dangerous_deletion(r"C:\Windows").is_err());
+        assert!(reject_dangerous_deletion(r"C:\windows\").is_err());
+        assert!(reject_dangerous_deletion(r"C:\Program Files").is_err());
+        assert!(reject_dangerous_deletion(r"C:\Program Files (x86)").is_err());
+        assert!(reject_dangerous_deletion(r"D:\Users").is_err());
+        assert!(reject_dangerous_deletion(r"C:/ProgramData").is_err());
 
-        assert_eq!(
-            args,
-            vec![
-                "/C",
-                "start",
-                "",
-                "https://example.com/search?q=rust%20tauri"
-            ]
-        );
+        // 正常的具体文件 / 子目录放行。
+        assert!(reject_dangerous_deletion(r"C:\Users\Alice\Downloads\note.txt").is_ok());
+        assert!(reject_dangerous_deletion(r"C:\Windows\Temp\scratch").is_ok());
+        assert!(reject_dangerous_deletion(r"C:\Apps\MyApp").is_ok());
     }
 
     #[test]
@@ -5241,6 +3994,37 @@ mod tests {
             parent_dir_target(&temp_root).expect("directory target"),
             temp_root.clone()
         );
+
+        let _ = fs::remove_dir_all(temp_root);
+    }
+
+    #[test]
+    fn path_input_validation_reports_non_blocking_risks() {
+        let url_status = validate_path_input_inner("https://example.com", &["url".into()]);
+        assert!(url_status.ok);
+
+        let missing_status =
+            validate_path_input_inner(r"C:\definitely\missing\easy-launcher.exe", &["path".into()]);
+        assert!(!missing_status.ok);
+        assert_eq!(missing_status.message, "路径不存在");
+
+        let temp_root = std::env::temp_dir().join(format!(
+            "easy-launcher-path-validation-test-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&temp_root).expect("create temp dir");
+        let text_file = temp_root.join("config.txt");
+        fs::write(&text_file, b"test").expect("create temp file");
+
+        let json_status =
+            validate_path_input_inner(&text_file.display().to_string(), &["json".into()]);
+        assert!(!json_status.ok);
+        assert_eq!(json_status.message, "文件扩展名应为 .json");
+
+        let program_status =
+            validate_path_input_inner(&text_file.display().to_string(), &["program".into()]);
+        assert!(!program_status.ok);
+        assert_eq!(program_status.message, "程序路径通常应为 .exe 文件");
 
         let _ = fs::remove_dir_all(temp_root);
     }
@@ -5302,6 +4086,51 @@ mod tests {
     }
 
     #[test]
+    fn script_shell_command_builds_cmd_keep_and_close_modes() {
+        let path = Path::new(r"C:\Temp\Easy Launcher\script.bat");
+        assert_eq!(
+            script_shell_command(path, Some("cmd"), Some(true), None).expect("cmd keep"),
+            (
+                "cmd.exe".into(),
+                vec!["/K".into(), r"C:\Temp\Easy Launcher\script.bat".into()]
+            )
+        );
+        assert_eq!(
+            script_shell_command(path, Some("cmd"), Some(false), None).expect("cmd close"),
+            (
+                "cmd.exe".into(),
+                vec!["/C".into(), r"C:\Temp\Easy Launcher\script.bat".into()]
+            )
+        );
+    }
+
+    #[test]
+    fn script_shell_command_builds_powershell_policy_args() {
+        let path = Path::new(r"C:\Temp\script.ps1");
+        assert_eq!(
+            script_shell_command(path, Some("powershell"), Some(true), Some("remoteSigned"))
+                .expect("powershell"),
+            (
+                "powershell.exe".into(),
+                vec![
+                    "-NoExit".into(),
+                    "-ExecutionPolicy".into(),
+                    "RemoteSigned".into(),
+                    "-File".into(),
+                    r"C:\Temp\script.ps1".into()
+                ]
+            )
+        );
+        assert_eq!(
+            script_shell_command(path, Some("pwsh"), Some(false), Some("default")).expect("pwsh"),
+            (
+                "pwsh.exe".into(),
+                vec!["-File".into(), r"C:\Temp\script.ps1".into()]
+            )
+        );
+    }
+
+    #[test]
     fn config_export_includes_custom_commands_without_api_key() {
         let mut settings = HashMap::new();
         settings.insert("launcher.shortcut".into(), "Alt+1".into());
@@ -5316,6 +4145,9 @@ mod tests {
                 name: "Docs".into(),
                 command_type: "url".into(),
                 target: "https://example.com".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
                 created_at: "2026-06-01T00:00:00.000Z".into(),
                 updated_at: "2026-06-01T00:00:00.000Z".into(),
             }],
@@ -5347,6 +4179,73 @@ mod tests {
         let export: ConfigExport = serde_json::from_str(json).expect("deserialize config export");
 
         assert!(export.custom_commands.is_empty());
+    }
+
+    #[test]
+    fn config_import_contract_accepts_prompt_template_web_search_and_legacy_exclusions_sample() {
+        let json = r#"{
+            "version": 1,
+            "product": "Easy Launcher",
+            "exportedAt": "2026-06-14T00:00:00Z",
+            "settings": {
+                "ai.prompt.custom_templates": "[{\"id\":\"manual-template-h5\",\"label\":\"Manual H5\",\"prompt\":\"Summarize selected text in three concise bullets.\"}]"
+            },
+            "customCommands": [],
+            "phrases": [],
+            "webSearchTemplates": [
+                {
+                    "id": "manual-web-h6",
+                    "keyword": "h6",
+                    "name": "Manual H6",
+                    "urlTemplate": "https://example.com/search?q={query}",
+                    "createdAt": "2026-06-14T00:00:00Z",
+                    "updatedAt": "2026-06-14T00:00:00Z"
+                }
+            ],
+            "exclusionRules": [
+                {
+                    "id": "manual-hidden-result",
+                    "matchType": "result_id",
+                    "pattern": "app:manual-hidden",
+                    "createdAt": "2026-06-14T00:00:00Z",
+                    "updatedAt": "2026-06-14T00:00:00Z"
+                },
+                {
+                    "id": "manual-hidden-prefix",
+                    "matchType": "path_pattern",
+                    "pattern": "C:\\\\EasyLauncherManual\\\\HiddenFolder",
+                    "createdAt": "2026-06-14T00:00:00Z",
+                    "updatedAt": "2026-06-14T00:00:00Z"
+                }
+            ]
+        }"#;
+        let export: ConfigExport =
+            serde_json::from_str(json).expect("deserialize import contract sample");
+
+        assert_eq!(export.version, 1);
+        assert_eq!(export.product, "Easy Launcher");
+        assert!(!json.contains("api_key"));
+        assert!(!json.contains("apiKey"));
+
+        let custom_templates = export
+            .settings
+            .get("ai.prompt.custom_templates")
+            .expect("custom prompt templates setting");
+        assert!(validate_import_setting("ai.prompt.custom_templates", custom_templates).is_ok());
+
+        assert_eq!(export.web_search_templates.len(), 1);
+        assert_eq!(export.web_search_templates[0].keyword, "h6");
+        assert!(export.web_search_templates[0]
+            .url_template
+            .contains("{query}"));
+
+        let match_types = export
+            .exclusion_rules
+            .iter()
+            .map(|rule| rule.match_type.as_str())
+            .collect::<Vec<_>>();
+        assert!(match_types.contains(&"result_id"));
+        assert!(match_types.contains(&"path_pattern"));
     }
 
     #[test]
@@ -5410,6 +4309,63 @@ mod tests {
         assert!(validate_import_setting("updates.check.include_prerelease", "false").is_ok());
         assert!(validate_import_setting("updates.check.interval_hours", "24").is_ok());
         assert!(validate_import_setting("updates.check.interval_hours", "0").is_err());
+    }
+
+    #[test]
+    fn custom_ai_prompt_templates_export_and_import_validation_are_supported() {
+        assert!(EXPORTABLE_SETTING_KEYS.contains(&"ai.prompt.custom_templates"));
+        assert!(validate_import_setting(
+            "ai.prompt.custom_templates",
+            r#"[{"id":"custom-a","label":"解释模板","prompt":"请解释这段文本"}]"#,
+        )
+        .is_ok());
+        assert!(validate_import_setting("ai.prompt.custom_templates", "not-json").is_err());
+        assert!(validate_import_setting(
+            "ai.prompt.custom_templates",
+            r#"{"id":"custom-a","label":"解释模板","prompt":"请解释这段文本"}"#,
+        )
+        .is_err());
+        assert!(validate_import_setting(
+            "ai.prompt.custom_templates",
+            r#"[{"id":"custom-a","label":"解释模板","prompt":"请解释这段文本"},{"id":"custom-a","label":"另一个","prompt":"请总结"}]"#,
+        )
+        .is_err());
+        assert!(validate_import_setting(
+            "ai.prompt.custom_templates",
+            r#"[{"id":"custom-a","label":"解释模板","prompt":"请解释这段文本"},{"id":"custom-b","label":"解释模板","prompt":"请总结"}]"#,
+        )
+        .is_err());
+        assert!(validate_import_setting(
+            "ai.prompt.custom_templates",
+            r#"[{"id":"custom-a","label":"解释模板","prompt":""}]"#,
+        )
+        .is_err());
+        let too_many_templates = (0..=CUSTOM_AI_PROMPT_TEMPLATE_LIMIT)
+            .map(|index| {
+                format!(
+                    r#"{{"id":"custom-{index}","label":"模板 {index}","prompt":"内容 {index}"}}"#
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(validate_import_setting(
+            "ai.prompt.custom_templates",
+            &format!("[{too_many_templates}]"),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn exportable_settings_include_templates_without_sensitive_or_machine_local_keys() {
+        assert!(EXPORTABLE_SETTING_KEYS.contains(&"ai.prompt.custom_templates"));
+        assert!(!EXPORTABLE_SETTING_KEYS.contains(&"ai.api_key"));
+        assert!(!EXPORTABLE_SETTING_KEYS.contains(&"launcher.window.position"));
+        assert!(!EXPORTABLE_SETTING_KEYS
+            .iter()
+            .any(|key| key.starts_with("ui.template_picker_recent.")));
+        assert!(!EXPORTABLE_SETTING_KEYS
+            .iter()
+            .any(|key| key.contains("api_key") || key.contains("apiKey")));
     }
 
     #[test]
@@ -5736,9 +4692,105 @@ mod tests {
         assert_ne!(all_key, app_key);
     }
 
+    // 锁定 0.2.4 验收标准：改自定义命令/短语/网页模板/隐藏规则/别名后，cache_key 必须变化，
+    // 下一次搜索才会立即反映新配置而非返回 TTL 内旧结果。任何「简化 cache_key 输入集合」
+    // 的回退都会让这些断言失败。
+    #[test]
+    fn search_cache_key_changes_when_config_lists_change() {
+        let sources = default_enabled_sources();
+        let weights = SearchWeightSettings {
+            apps: 1.0,
+            files: 1.0,
+            calculator: 1.0,
+            system: 1.0,
+            ai: 1.0,
+            phrase: 1.0,
+            web_search: 1.0,
+            tools: 1.0,
+        };
+        let options = EverythingSearchOptions::default();
+        let empty = HashMap::new();
+
+        let key = |aliases: &[ResultAlias],
+                   commands: &[CustomCommand],
+                   phrases: &[Phrase],
+                   templates: &[WebSearchTemplate],
+                   rules: &[ExclusionRule]| {
+            search_cache_key(
+                "code", &sources, &weights, &options, &empty, &empty, &empty, aliases, commands,
+                phrases, templates, rules,
+            )
+        };
+
+        let baseline = key(&[], &[], &[], &[], &[]);
+
+        let alias = vec![ResultAlias {
+            alias: "ide".into(),
+            normalized_alias: "ide".into(),
+            result_id: "app:vscode".into(),
+            kind: "app".into(),
+            title: "Visual Studio Code".into(),
+            target: r"C:\Apps\Code.exe".into(),
+            created_at: "2026-06-01T00:00:00.000Z".into(),
+            updated_at: "2026-06-01T00:00:00.000Z".into(),
+        }];
+        let command = vec![CustomCommand {
+            id: "custom-command:docs".into(),
+            name: "Docs".into(),
+            command_type: "url".into(),
+            target: "https://example.com".into(),
+            shell: None,
+            keep_window: None,
+            execution_policy: None,
+            created_at: "2026-06-01T00:00:00.000Z".into(),
+            updated_at: "2026-06-01T00:00:00.000Z".into(),
+        }];
+        let phrase = vec![Phrase {
+            id: "phrase:greeting".into(),
+            title: "Greeting".into(),
+            text: "Hello".into(),
+            created_at: "2026-06-01T00:00:00.000Z".into(),
+            updated_at: "2026-06-01T00:00:00.000Z".into(),
+            use_count: 0,
+        }];
+        let template = vec![WebSearchTemplate {
+            id: "web-search:rs".into(),
+            keyword: "rs".into(),
+            name: "Rust".into(),
+            url_template: "https://example.com/?q={query}".into(),
+            created_at: "2026-06-01T00:00:00.000Z".into(),
+            updated_at: "2026-06-01T00:00:00.000Z".into(),
+        }];
+        let rule = vec![ExclusionRule {
+            id: "exclusion-rule:id:appnotepad".into(),
+            match_type: "id".into(),
+            pattern: "app:notepad".into(),
+            created_at: "2026-06-01T00:00:00.000Z".into(),
+            updated_at: "2026-06-01T00:00:00.000Z".into(),
+        }];
+
+        assert_ne!(baseline, key(&alias, &[], &[], &[], &[]));
+        assert_ne!(baseline, key(&[], &command, &[], &[], &[]));
+        assert_ne!(baseline, key(&[], &[], &phrase, &[], &[]));
+        assert_ne!(baseline, key(&[], &[], &[], &template, &[]));
+        assert_ne!(baseline, key(&[], &[], &[], &[], &rule));
+
+        // 同一条命令 updated_at 变化也要改 key（编辑 target 后立即反映）。
+        let mut edited_command = command.clone();
+        edited_command[0].updated_at = "2026-06-02T00:00:00.000Z".into();
+        assert_ne!(
+            key(&[], &command, &[], &[], &[]),
+            key(&[], &edited_command, &[], &[], &[])
+        );
+    }
+
     #[test]
     fn v2_regression_config_export_shape_includes_v2_collections_and_weights() {
         let mut settings = HashMap::new();
+        settings.insert(
+            "ai.prompt.custom_templates".into(),
+            r#"[{"id":"custom-a","label":"解释模板","prompt":"请解释这段文本"}]"#.into(),
+        );
         settings.insert("search.weight.apps".into(), "1.50".into());
         settings.insert("search.source.phrase".into(), "true".into());
 
@@ -5752,6 +4804,9 @@ mod tests {
                 name: "Docs".into(),
                 command_type: "url".into(),
                 target: "https://example.com".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
                 created_at: "2026-06-01T00:00:00.000Z".into(),
                 updated_at: "2026-06-01T00:00:00.000Z".into(),
             }],
@@ -5763,10 +4818,17 @@ mod tests {
                 updated_at: "2026-06-01T00:00:00.000Z".into(),
                 use_count: 0,
             }],
-            web_search_templates: Vec::new(),
+            web_search_templates: vec![WebSearchTemplate {
+                id: "web-search:gh".into(),
+                keyword: "gh".into(),
+                name: "GitHub".into(),
+                url_template: "https://github.com/search?q={query}".into(),
+                created_at: "2026-06-01T00:00:00.000Z".into(),
+                updated_at: "2026-06-01T00:00:00.000Z".into(),
+            }],
             exclusion_rules: vec![ExclusionRule {
-                id: "exclusion-rule:result_id:appnotepad".into(),
-                match_type: "result_id".into(),
+                id: "exclusion-rule:id:appnotepad".into(),
+                match_type: "id".into(),
                 pattern: "app:notepad".into(),
                 created_at: "2026-06-01T00:00:00.000Z".into(),
                 updated_at: "2026-06-01T00:00:00.000Z".into(),
@@ -5777,31 +4839,13 @@ mod tests {
 
         assert!(json.contains("customCommands"));
         assert!(json.contains("phrases"));
+        assert!(json.contains("webSearchTemplates"));
         assert!(json.contains("exclusionRules"));
+        assert!(json.contains("ai.prompt.custom_templates"));
+        assert!(json.contains("https://github.com/search?q={query}"));
         assert!(json.contains("search.weight.apps"));
         assert!(!json.contains("selectionMarks"));
         assert!(!json.contains("todos"));
         assert!(!json.contains("ai.api_key"));
-    }
-
-    #[test]
-    fn startup_registry_add_args_quote_executable_path() {
-        let args = startup_registry_args(true, r"C:\Program Files\Easy Launcher\easy.exe");
-
-        assert_eq!(args[0], "add");
-        assert!(args.contains(&STARTUP_RUN_KEY.to_string()));
-        assert!(args.contains(&STARTUP_VALUE_NAME.to_string()));
-        assert!(args.contains(&r#""C:\Program Files\Easy Launcher\easy.exe""#.to_string()));
-        assert!(args.contains(&"/f".to_string()));
-    }
-
-    #[test]
-    fn startup_registry_delete_args_remove_run_value() {
-        let args = startup_registry_args(false, "");
-
-        assert_eq!(args[0], "delete");
-        assert!(args.contains(&STARTUP_RUN_KEY.to_string()));
-        assert!(args.contains(&STARTUP_VALUE_NAME.to_string()));
-        assert!(args.contains(&"/f".to_string()));
     }
 }

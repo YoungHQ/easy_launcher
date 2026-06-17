@@ -75,6 +75,9 @@ pub struct CustomCommand {
     pub name: String,
     pub command_type: String,
     pub target: String,
+    pub shell: Option<String>,
+    pub keep_window: Option<bool>,
+    pub execution_policy: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -86,6 +89,12 @@ pub struct CustomCommandInput {
     pub name: String,
     pub command_type: String,
     pub target: String,
+    #[serde(default)]
+    pub shell: Option<String>,
+    #[serde(default)]
+    pub keep_window: Option<bool>,
+    #[serde(default)]
+    pub execution_policy: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -123,6 +132,13 @@ pub struct SelectionMark {
 pub struct SelectionMarkInput {
     pub text: String,
     pub source_app: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionMarkUpdateInput {
+    pub id: String,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -433,6 +449,7 @@ impl Storage {
 
         let database_path = data_dir.join("data.db");
         let connection = Connection::open(&database_path)?;
+        configure_connection(&connection)?;
         initialize_schema(&connection)?;
         seed_defaults(&connection)?;
 
@@ -818,7 +835,7 @@ impl Storage {
 
     pub fn list_custom_commands(&self) -> Result<Vec<CustomCommand>, StorageError> {
         let mut statement = self.connection.prepare(
-            "SELECT id, name, command_type, target, created_at, updated_at
+            "SELECT id, name, command_type, target, shell, keep_window, execution_policy, created_at, updated_at
              FROM custom_commands
              ORDER BY name COLLATE NOCASE ASC",
         )?;
@@ -841,22 +858,46 @@ impl Storage {
         let target = input.target.trim();
         validate_custom_command_fields(name, command_type, target)
             .map_err(StorageError::Validation)?;
+        let (shell, keep_window, execution_policy) = normalize_custom_command_options(
+            command_type,
+            input.shell.as_deref(),
+            input.keep_window,
+            input.execution_policy.as_deref(),
+        )
+        .map_err(StorageError::Validation)?;
+        let keep_window_value = keep_window.map(|value| if value { 1_i64 } else { 0_i64 });
 
-        let existing_id = self
+        let existing_command = self
             .connection
             .query_row(
-                "SELECT id FROM custom_commands WHERE lower(name) = lower(?1)",
+                "SELECT id, command_type, target FROM custom_commands WHERE lower(name) = lower(?1)",
                 params![name],
-                |row| row.get::<_, String>(0),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
             )
             .optional()?;
 
-        if let (Some(existing_id), Some(input_id)) = (existing_id.as_deref(), input.id.as_deref()) {
+        if let (Some((existing_id, existing_type, existing_target)), Some(input_id)) =
+            (existing_command.as_ref(), input.id.as_deref())
+        {
             if existing_id != input_id {
-                return Err(StorageError::Validation("自定义命令名称已存在".into()));
+                return Err(StorageError::Validation(custom_command_duplicate_message(
+                    name,
+                    existing_type,
+                    existing_target,
+                )));
             }
-        } else if existing_id.is_some() && input.id.is_none() {
-            return Err(StorageError::Validation("自定义命令名称已存在".into()));
+        } else if let Some((_, existing_type, existing_target)) = existing_command.as_ref() {
+            return Err(StorageError::Validation(custom_command_duplicate_message(
+                name,
+                existing_type,
+                existing_target,
+            )));
         }
 
         let id = input
@@ -865,14 +906,27 @@ impl Storage {
             .unwrap_or_else(|| format!("custom-command:{}", stable_command_slug(name)));
 
         self.connection.execute(
-            "INSERT INTO custom_commands (id, name, command_type, target, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            "INSERT INTO custom_commands (
+                id, name, command_type, target, shell, keep_window, execution_policy, created_at, updated_at
+             )
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
              ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 command_type = excluded.command_type,
                 target = excluded.target,
+                shell = excluded.shell,
+                keep_window = excluded.keep_window,
+                execution_policy = excluded.execution_policy,
                 updated_at = excluded.updated_at",
-            params![id, name, command_type, target],
+            params![
+                id,
+                name,
+                command_type,
+                target,
+                shell,
+                keep_window_value,
+                execution_policy
+            ],
         )?;
 
         self.get_custom_command(&id)?
@@ -889,7 +943,7 @@ impl Storage {
     pub fn get_custom_command(&self, id: &str) -> Result<Option<CustomCommand>, StorageError> {
         self.connection
             .query_row(
-                "SELECT id, name, command_type, target, created_at, updated_at
+                "SELECT id, name, command_type, target, shell, keep_window, execution_policy, created_at, updated_at
                  FROM custom_commands
                  WHERE id = ?1",
                 params![id],
@@ -1045,6 +1099,29 @@ impl Storage {
             .connection
             .execute("DELETE FROM selection_marks WHERE id = ?1", params![id])?;
         Ok(affected > 0)
+    }
+
+    pub fn update_selection_mark(
+        &self,
+        input: SelectionMarkUpdateInput,
+    ) -> Result<SelectionMark, StorageError> {
+        let id = input.id;
+        let text = input.text.trim();
+        validate_selection_mark_text(text).map_err(StorageError::Validation)?;
+
+        let affected = self.connection.execute(
+            "UPDATE selection_marks
+             SET text = ?2
+             WHERE id = ?1",
+            params![id, text],
+        )?;
+
+        if affected == 0 {
+            return Err(StorageError::Validation("划词记录不存在".into()));
+        }
+
+        self.get_selection_mark(&id)?
+            .ok_or_else(|| StorageError::Sqlite(rusqlite::Error::QueryReturnedNoRows))
     }
 
     pub fn clear_selection_marks(&self) -> Result<usize, StorageError> {
@@ -1391,16 +1468,18 @@ impl Storage {
         &self,
         input: ExclusionRuleInput,
     ) -> Result<ExclusionRule, StorageError> {
-        let match_type = input.match_type.trim();
+        let match_type = normalize_exclusion_match_type(input.match_type.trim(), &input.pattern);
         let pattern = input.pattern.trim();
-        validate_exclusion_rule_fields(match_type, pattern).map_err(StorageError::Validation)?;
+        validate_exclusion_rule_fields(&match_type, pattern).map_err(StorageError::Validation)?;
+        let legacy_match_type = legacy_exclusion_match_type_for(&match_type);
 
         let existing_id = self
             .connection
             .query_row(
                 "SELECT id FROM exclusion_rules
-                 WHERE lower(match_type) = lower(?1) AND lower(pattern) = lower(?2)",
-                params![match_type, pattern],
+                 WHERE (lower(match_type) = lower(?1) OR lower(match_type) = lower(?3))
+                    AND lower(pattern) = lower(?2)",
+                params![match_type, pattern, legacy_match_type],
                 |row| row.get::<_, String>(0),
             )
             .optional()?;
@@ -1635,6 +1714,28 @@ impl Storage {
             .map_err(StorageError::from)
     }
 
+    pub fn delete_ai_provider_model(
+        &self,
+        provider_id: &str,
+        model_name: &str,
+    ) -> Result<bool, StorageError> {
+        let provider_id = provider_id.trim();
+        let model_name = model_name.trim();
+        validate_ai_provider_model_fields(provider_id, model_name)
+            .map_err(StorageError::Validation)?;
+        self.connection.execute(
+            "UPDATE ai_selection_actions
+             SET last_provider_id = NULL, last_model_name = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE last_provider_id = ?1 AND last_model_name = ?2",
+            params![provider_id, model_name],
+        )?;
+        let affected = self.connection.execute(
+            "DELETE FROM ai_provider_models WHERE provider_id = ?1 AND model_name = ?2",
+            params![provider_id, model_name],
+        )?;
+        Ok(affected > 0)
+    }
+
     pub fn upsert_ai_provider_model(
         &self,
         input: AiProviderModelInput,
@@ -1840,11 +1941,11 @@ impl Storage {
         input: AiAssistantInput,
     ) -> Result<AiAssistant, StorageError> {
         let name = input.name.trim();
-        let icon = input.icon.trim();
+        let icon = normalize_ai_assistant_icon(input.icon.trim());
         let description = input.description.trim();
         let model_profile_id = input.model_profile_id.trim();
         let system_prompt = input.system_prompt.trim();
-        validate_ai_assistant_fields(name, icon, model_profile_id)
+        validate_ai_assistant_fields(name, &icon, model_profile_id)
             .map_err(StorageError::Validation)?;
 
         if self.get_ai_model_profile(model_profile_id)?.is_none() {
@@ -2221,6 +2322,20 @@ pub fn data_dir() -> Result<PathBuf, StorageError> {
         .ok_or(StorageError::AppDataDirUnavailable)
 }
 
+/// 连接级 PRAGMA 调优。单连接 + 后台写场景下：
+/// - `journal_mode=WAL`：读不再被写阻塞，降低每次按键查询与后台写争用。
+/// - `synchronous=NORMAL`：WAL 下安全且省去每写 fsync，放大读写吞吐。
+/// - `busy_timeout`：读写瞬时冲突时等待而非直接返回 `SQLITE_BUSY`。
+///
+/// 内存数据库不支持 WAL（`query_row` 会回报非 wal），调用方在文件连接上启用。
+fn configure_connection(connection: &Connection) -> Result<(), StorageError> {
+    // WAL 是持久化属性，对内存库无意义且会静默失败，这里仅对文件连接尝试。
+    connection.pragma_update(None, "journal_mode", "WAL")?;
+    connection.pragma_update(None, "synchronous", "NORMAL")?;
+    connection.busy_timeout(std::time::Duration::from_secs(5))?;
+    Ok(())
+}
+
 fn initialize_schema(connection: &Connection) -> Result<(), StorageError> {
     connection.execute_batch(
         "
@@ -2282,6 +2397,9 @@ fn initialize_schema(connection: &Connection) -> Result<(), StorageError> {
             name TEXT NOT NULL UNIQUE,
             command_type TEXT NOT NULL,
             target TEXT NOT NULL,
+            shell TEXT,
+            keep_window INTEGER,
+            execution_policy TEXT,
             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
             updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
         );
@@ -2382,7 +2500,7 @@ fn initialize_schema(connection: &Connection) -> Result<(), StorageError> {
         CREATE TABLE IF NOT EXISTS ai_assistants (
             id TEXT PRIMARY KEY NOT NULL,
             name TEXT NOT NULL,
-            icon TEXT NOT NULL DEFAULT 'AI',
+            icon TEXT NOT NULL DEFAULT 'ai',
             description TEXT NOT NULL DEFAULT '',
             model_profile_id TEXT NOT NULL,
             system_prompt TEXT NOT NULL DEFAULT '',
@@ -2444,8 +2562,28 @@ fn initialize_schema(connection: &Connection) -> Result<(), StorageError> {
         [],
     )?;
     ensure_selection_mark_last_used_at_column(connection)?;
+    ensure_custom_command_script_columns(connection)?;
     migrate_ai_model_profiles_to_providers(connection)?;
 
+    Ok(())
+}
+
+fn ensure_custom_command_script_columns(connection: &Connection) -> Result<(), StorageError> {
+    if !table_column_exists(connection, "custom_commands", "shell")? {
+        connection.execute("ALTER TABLE custom_commands ADD COLUMN shell TEXT", [])?;
+    }
+    if !table_column_exists(connection, "custom_commands", "keep_window")? {
+        connection.execute(
+            "ALTER TABLE custom_commands ADD COLUMN keep_window INTEGER",
+            [],
+        )?;
+    }
+    if !table_column_exists(connection, "custom_commands", "execution_policy")? {
+        connection.execute(
+            "ALTER TABLE custom_commands ADD COLUMN execution_policy TEXT",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -2553,13 +2691,17 @@ pub(crate) fn initialize_schema_for_tests(connection: &Connection) {
 }
 
 fn custom_command_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CustomCommand> {
+    let keep_window: Option<i64> = row.get(5)?;
     Ok(CustomCommand {
         id: row.get(0)?,
         name: row.get(1)?,
         command_type: row.get(2)?,
         target: row.get(3)?,
-        created_at: row.get(4)?,
-        updated_at: row.get(5)?,
+        shell: row.get(4)?,
+        keep_window: keep_window.map(|value| value != 0),
+        execution_policy: row.get(6)?,
+        created_at: row.get(7)?,
+        updated_at: row.get(8)?,
     })
 }
 
@@ -2621,10 +2763,12 @@ fn recent_item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecentItem>
 }
 
 fn exclusion_rule_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExclusionRule> {
+    let match_type = row.get::<_, String>(1)?;
+    let pattern = row.get::<_, String>(2)?;
     Ok(ExclusionRule {
         id: row.get(0)?,
-        match_type: row.get(1)?,
-        pattern: row.get(2)?,
+        match_type: normalize_exclusion_match_type(&match_type, &pattern),
+        pattern,
         created_at: row.get(3)?,
         updated_at: row.get(4)?,
     })
@@ -2705,10 +2849,11 @@ fn ai_model_profile_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AiMode
 
 fn ai_assistant_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AiAssistant> {
     let stream: Option<i64> = row.get(11)?;
+    let icon = row.get::<_, String>(2)?;
     Ok(AiAssistant {
         id: row.get(0)?,
         name: row.get(1)?,
-        icon: row.get(2)?,
+        icon: normalize_ai_assistant_icon(&icon),
         description: row.get(3)?,
         model_profile_id: row.get(4)?,
         system_prompt: row.get(5)?,
@@ -2727,10 +2872,11 @@ fn ai_assistant_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AiAssistan
 }
 
 fn ai_selection_action_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AiSelectionAction> {
+    let assistant_icon = row.get::<_, String>(2)?;
     Ok(AiSelectionAction {
         assistant_id: row.get(0)?,
         assistant_name: row.get(1)?,
-        assistant_icon: row.get(2)?,
+        assistant_icon: normalize_ai_assistant_icon(&assistant_icon),
         assistant_description: row.get(3)?,
         assistant_model_profile_id: row.get(4)?,
         system_prompt: row.get(5)?,
@@ -2777,14 +2923,103 @@ fn validate_custom_command_fields(
     if target.is_empty() {
         return Err("自定义命令目标不能为空".into());
     }
-    if !matches!(command_type, "url" | "file" | "program") {
-        return Err("自定义命令类型只能是 url、file 或 program".into());
+    if !matches!(command_type, "url" | "file" | "program" | "script") {
+        return Err("自定义命令类型只能是 url、file、program 或 script".into());
     }
     if target.contains(WEB_SEARCH_QUERY_PLACEHOLDER) {
         return Err("自定义命令不支持 {query}，请使用网页搜索模板".into());
     }
 
+    // 纵深防御（第二层）：根防线是启动链路已改为参数化原生调用、不经 cmd 解释，
+    // 这里在校验层再按类型收口 target 内容。手动新增与导入走同一道校验。
+    match command_type {
+        // 自定义命令 url 仅允许 http/https；mailto:/ms-settings: 等协议 URI 属系统命令/
+        // app launch 场景，不在此类型范围。
+        "url" => {
+            // scheme 大小写不敏感（HTTPS://、Http:// 等合法），按 scheme 段做
+            // 大小写无关比较，避免误伤历史配置或用户手输。
+            let is_http = target
+                .split_once("://")
+                .map(|(scheme, _)| {
+                    scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+                })
+                .unwrap_or(false);
+            if !is_http {
+                return Err("自定义命令 url 必须以 http:// 或 https:// 开头".into());
+            }
+        }
+        // script 是用户明确保存的 shell 片段，允许多行和缩进，但仍拒绝 NUL 等
+        // 其他控制字符，避免导入/存储链路混入不可见危险内容。
+        "script" => {
+            if target
+                .chars()
+                .any(|character| character.is_control() && !matches!(character, '\r' | '\n' | '\t'))
+            {
+                return Err("脚本内容不能包含换行、制表符以外的控制字符".into());
+            }
+        }
+        // file/program 只拒绝控制字符；不校验路径是否存在（换机器导入时新机上路径
+        // 可能不同或尚未安装，查存在性会误伤正当配置）。
+        _ => {
+            if target.chars().any(|character| character.is_control()) {
+                return Err("自定义命令目标不能包含控制字符".into());
+            }
+        }
+    }
+
     Ok(())
+}
+
+fn normalize_custom_command_options(
+    command_type: &str,
+    shell: Option<&str>,
+    keep_window: Option<bool>,
+    execution_policy: Option<&str>,
+) -> Result<(Option<String>, Option<bool>, Option<String>), String> {
+    if command_type != "script" {
+        return Ok((None, None, None));
+    }
+
+    let normalized_shell = match shell.map(str::trim).filter(|value| !value.is_empty()) {
+        Some("cmd") | None => "cmd",
+        Some("powershell") => "powershell",
+        Some("pwsh") => "pwsh",
+        Some(_) => return Err("脚本 shell 只能是 cmd、powershell 或 pwsh".into()),
+    };
+
+    let normalized_policy = if normalized_shell == "cmd" {
+        None
+    } else {
+        Some(
+            match execution_policy
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                Some("default") => "default",
+                Some("remoteSigned") | None => "remoteSigned",
+                Some("bypass") => "bypass",
+                Some(_) => {
+                    return Err("PowerShell 执行策略只能是 default、remoteSigned 或 bypass".into())
+                }
+            },
+        )
+    };
+
+    Ok((
+        Some(normalized_shell.to_string()),
+        Some(keep_window.unwrap_or(true)),
+        normalized_policy.map(str::to_string),
+    ))
+}
+
+fn custom_command_duplicate_message(name: &str, command_type: &str, target: &str) -> String {
+    let preview = target.split_whitespace().collect::<Vec<_>>().join(" ");
+    let preview = if preview.chars().count() > 48 {
+        format!("{}...", preview.chars().take(48).collect::<String>())
+    } else {
+        preview
+    };
+    format!("自定义命令名称已存在：{name}（{command_type} · {preview}）")
 }
 
 fn stable_command_slug(name: &str) -> String {
@@ -2944,9 +3179,31 @@ fn validate_web_search_template_fields(
     Ok(())
 }
 
+fn normalize_exclusion_match_type(match_type: &str, pattern: &str) -> String {
+    match match_type {
+        "result_id" => "id".into(),
+        "path_pattern" => {
+            if pattern.contains(['*', '?']) {
+                "glob".into()
+            } else {
+                "prefix".into()
+            }
+        }
+        _ => match_type.into(),
+    }
+}
+
+fn legacy_exclusion_match_type_for(match_type: &str) -> &str {
+    match match_type {
+        "id" => "result_id",
+        "prefix" | "glob" => "path_pattern",
+        _ => match_type,
+    }
+}
+
 fn validate_exclusion_rule_fields(match_type: &str, pattern: &str) -> Result<(), String> {
-    if !matches!(match_type, "result_id" | "path_pattern") {
-        return Err("排除规则类型只能是 result_id 或 path_pattern".into());
+    if !matches!(match_type, "id" | "prefix" | "glob") {
+        return Err("排除规则类型只能是 id、prefix 或 glob".into());
     }
     if pattern.is_empty() {
         return Err("排除规则内容不能为空".into());
@@ -2998,6 +3255,19 @@ fn validate_ai_model_profile_fields(
     }
 
     Ok(())
+}
+
+fn normalize_ai_assistant_icon(icon: &str) -> String {
+    match icon.trim() {
+        "AI" | "ai" => "ai".into(),
+        "译" | "TR" | "translation" => "translation".into(),
+        "摘" | "SUM" | "summary" => "summary".into(),
+        "问" | "Q" | "question" => "question".into(),
+        "解" | "EX" | "explain" => "explain".into(),
+        "润" | "POL" | "polish" => "polish".into(),
+        "要" | "点" | "KEY" | "points" => "points".into(),
+        value => value.into(),
+    }
 }
 
 fn validate_ai_assistant_fields(
@@ -3282,7 +3552,7 @@ fn seed_defaults(connection: &Connection) -> Result<(), StorageError> {
         "INSERT OR IGNORE INTO ai_assistants (
             id, name, icon, description, model_profile_id, system_prompt, enabled, sort_order
          )
-         VALUES (?1, ?2, 'AI', '', ?3, '', 1, 0)",
+         VALUES (?1, ?2, 'ai', '', ?3, '', 1, 0)",
         params![
             DEFAULT_AI_ASSISTANT_ID,
             "默认助手",
@@ -3294,7 +3564,7 @@ fn seed_defaults(connection: &Connection) -> Result<(), StorageError> {
         (
             TRANSLATION_AI_ASSISTANT_ID,
             "翻译",
-            "译",
+            "translation",
             "划词翻译",
             "你是专业翻译助手。请自动判断用户提供文本的主要语言：英文翻译为简体中文，中文翻译为英文，其他语言默认翻译为简体中文。保留原意、术语、数字、代码和格式。只输出译文，不要解释。",
             0,
@@ -3302,7 +3572,7 @@ fn seed_defaults(connection: &Connection) -> Result<(), StorageError> {
         (
             SUMMARY_AI_ASSISTANT_ID,
             "总结",
-            "摘",
+            "summary",
             "划词总结",
             "你是总结助手。请用简体中文总结用户提供的文本，提炼关键结论、事实和行动项，控制在 5 条要点以内。",
             1,
@@ -3310,7 +3580,7 @@ fn seed_defaults(connection: &Connection) -> Result<(), StorageError> {
         (
             PROFESSIONAL_EXPLANATION_AI_ASSISTANT_ID,
             "专业解释",
-            "解",
+            "explain",
             "划词专业解释",
             "你是专业解释助手。请围绕用户提供的文本解释相关专业知识，说明背景、关键概念、原因和影响。表达要准确、清楚，适合非专业读者理解。",
             2,
@@ -3318,7 +3588,7 @@ fn seed_defaults(connection: &Connection) -> Result<(), StorageError> {
         (
             POLISH_AI_ASSISTANT_ID,
             "润色",
-            "润",
+            "polish",
             "划词润色",
             "你是中文润色助手。请在不改变原意的前提下，让用户提供的文本更清晰、自然、专业。只输出润色后的文本。",
             3,
@@ -3326,7 +3596,7 @@ fn seed_defaults(connection: &Connection) -> Result<(), StorageError> {
         (
             KEY_POINTS_AI_ASSISTANT_ID,
             "提取要点",
-            "点",
+            "points",
             "划词提取要点",
             "你是要点提取助手。请从用户提供的文本中提取核心要点、重要数字、结论和待办事项，用简洁列表输出。",
             4,
@@ -3361,7 +3631,7 @@ fn seed_defaults(connection: &Connection) -> Result<(), StorageError> {
     connection.execute(
         "UPDATE ai_assistants
          SET name = '翻译',
-             icon = '译',
+             icon = 'translation',
              description = '划词翻译',
              system_prompt = ?1,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -3426,6 +3696,16 @@ mod tests {
 
         assert_eq!(assistant_count, 6);
 
+        let default_assistant_icon: String = connection
+            .query_row(
+                "SELECT icon FROM ai_assistants WHERE id = ?1",
+                params![DEFAULT_AI_ASSISTANT_ID],
+                |row| row.get(0),
+            )
+            .expect("read default assistant icon");
+
+        assert_eq!(default_assistant_icon, "ai");
+
         let selection_action_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM ai_selection_actions", [], |row| {
                 row.get(0)
@@ -3433,6 +3713,51 @@ mod tests {
             .expect("count selection actions");
 
         assert_eq!(selection_action_count, 5);
+
+        let storage = Storage::from_connection_for_tests(connection);
+        let selection_actions = storage
+            .list_ai_selection_actions()
+            .expect("list seeded selection actions");
+        let translation_action = selection_actions
+            .iter()
+            .find(|action| action.assistant_id == TRANSLATION_AI_ASSISTANT_ID)
+            .expect("translation selection action");
+
+        assert_eq!(translation_action.assistant_icon, "translation");
+    }
+
+    #[test]
+    fn configure_connection_enables_wal_and_normal_sync() {
+        let temp_path = std::env::temp_dir().join(format!(
+            "easy-launcher-pragma-test-{}.db",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&temp_path);
+
+        let connection = Connection::open(&temp_path).expect("open file sqlite");
+        configure_connection(&connection).expect("configure connection");
+
+        let journal_mode: String = connection
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .expect("read journal_mode");
+        assert_eq!(journal_mode.to_lowercase(), "wal");
+
+        // synchronous: 1 == NORMAL
+        let synchronous: i64 = connection
+            .query_row("PRAGMA synchronous", [], |row| row.get(0))
+            .expect("read synchronous");
+        assert_eq!(synchronous, 1);
+
+        let busy_timeout: i64 = connection
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .expect("read busy_timeout");
+        assert_eq!(busy_timeout, 5000);
+
+        drop(connection);
+        let _ = fs::remove_file(&temp_path);
+        // WAL/SHM 副本一并清理，避免污染临时目录。
+        let _ = fs::remove_file(temp_path.with_extension("db-wal"));
+        let _ = fs::remove_file(temp_path.with_extension("db-shm"));
     }
 
     #[test]
@@ -3570,6 +3895,13 @@ mod tests {
                 .len(),
             1
         );
+        assert!(storage
+            .delete_ai_provider_model(&provider.id, "qwen")
+            .expect("delete model"));
+        assert!(storage
+            .get_ai_provider_model(&provider.id, "qwen")
+            .expect("read deleted model")
+            .is_none());
     }
 
     #[test]
@@ -3663,7 +3995,24 @@ mod tests {
             })
             .expect("create assistant");
 
+        assert_eq!(assistant.icon, "CD");
         assert_eq!(assistant.system_prompt, "Be concise");
+
+        let legacy_icon_assistant = storage
+            .upsert_ai_assistant(AiAssistantInput {
+                id: Some("ai-assistant:legacy-icon".into()),
+                name: "Legacy Icon".into(),
+                icon: "译".into(),
+                description: "Legacy icon".into(),
+                model_profile_id: DEFAULT_AI_MODEL_PROFILE_ID.into(),
+                system_prompt: "Translate".into(),
+                enabled: true,
+                sort_order: 3,
+            })
+            .expect("create assistant with legacy icon");
+
+        assert_eq!(legacy_icon_assistant.icon, "translation");
+
         storage
             .mark_ai_assistant_used(&assistant.id)
             .expect("mark assistant used");
@@ -4071,6 +4420,9 @@ mod tests {
                 name: "Docs".into(),
                 command_type: "url".into(),
                 target: "https://example.com".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
             })
             .expect("create custom command");
 
@@ -4086,6 +4438,9 @@ mod tests {
                 name: "Docs".into(),
                 command_type: "file".into(),
                 target: r"C:\Docs".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
             })
             .expect("update custom command");
 
@@ -4097,6 +4452,90 @@ mod tests {
             .list_custom_commands()
             .expect("list commands")
             .is_empty());
+    }
+
+    #[test]
+    fn custom_command_script_roundtrip_normalizes_options_and_allows_multiline() {
+        let connection = Connection::open_in_memory().expect("open in-memory sqlite");
+        initialize_schema(&connection).expect("initialize schema");
+        let storage = Storage {
+            database_path: PathBuf::from("memory"),
+            connection,
+        };
+
+        let created = storage
+            .upsert_custom_command(CustomCommandInput {
+                id: None,
+                name: "Build".into(),
+                command_type: "script".into(),
+                target: "cd /d D:\\work\nnpm run build".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
+            })
+            .expect("create script command");
+        assert_eq!(created.shell.as_deref(), Some("cmd"));
+        assert_eq!(created.keep_window, Some(true));
+        assert_eq!(created.execution_policy, None);
+
+        let updated = storage
+            .upsert_custom_command(CustomCommandInput {
+                id: Some(created.id.clone()),
+                name: "Build".into(),
+                command_type: "script".into(),
+                target: "Write-Host \"ok\"".into(),
+                shell: Some("pwsh".into()),
+                keep_window: Some(false),
+                execution_policy: Some("bypass".into()),
+            })
+            .expect("update script command");
+        assert_eq!(updated.shell.as_deref(), Some("pwsh"));
+        assert_eq!(updated.keep_window, Some(false));
+        assert_eq!(updated.execution_policy.as_deref(), Some("bypass"));
+
+        let old_type = storage
+            .upsert_custom_command(CustomCommandInput {
+                id: Some(created.id.clone()),
+                name: "Docs".into(),
+                command_type: "url".into(),
+                target: "https://example.com".into(),
+                shell: Some("pwsh".into()),
+                keep_window: Some(false),
+                execution_policy: Some("bypass".into()),
+            })
+            .expect("update back to url");
+        assert_eq!(old_type.shell, None);
+        assert_eq!(old_type.keep_window, None);
+        assert_eq!(old_type.execution_policy, None);
+    }
+
+    #[test]
+    fn custom_command_script_columns_are_added_to_old_database() {
+        let connection = Connection::open_in_memory().expect("open in-memory sqlite");
+        connection
+            .execute_batch(
+                "
+                CREATE TABLE custom_commands (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL UNIQUE,
+                    command_type TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                );
+                ",
+            )
+            .expect("create old custom_commands table");
+        initialize_schema(&connection).expect("migrate schema");
+        assert!(table_column_exists(&connection, "custom_commands", "shell").expect("shell column"));
+        assert!(
+            table_column_exists(&connection, "custom_commands", "keep_window")
+                .expect("keep column")
+        );
+        assert!(
+            table_column_exists(&connection, "custom_commands", "execution_policy")
+                .expect("policy column")
+        );
     }
 
     #[test]
@@ -4114,6 +4553,9 @@ mod tests {
                 name: "".into(),
                 command_type: "url".into(),
                 target: "https://example.com".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
             })
             .is_err());
         assert!(storage
@@ -4122,6 +4564,9 @@ mod tests {
                 name: "Bad".into(),
                 command_type: "shell".into(),
                 target: "echo bad".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
             })
             .is_err());
         assert!(storage
@@ -4130,6 +4575,9 @@ mod tests {
                 name: "Empty".into(),
                 command_type: "program".into(),
                 target: "".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
             })
             .is_err());
         assert!(storage
@@ -4138,8 +4586,141 @@ mod tests {
                 name: "Query URL".into(),
                 command_type: "url".into(),
                 target: "https://example.com/search?q={query}".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
             })
             .is_err());
+        assert!(storage
+            .upsert_custom_command(CustomCommandInput {
+                id: None,
+                name: "Bad Script".into(),
+                command_type: "script".into(),
+                target: "echo ok\u{0000}".into(),
+                shell: Some("cmd".into()),
+                keep_window: Some(true),
+                execution_policy: None,
+            })
+            .is_err());
+        assert!(storage
+            .upsert_custom_command(CustomCommandInput {
+                id: None,
+                name: "Bad Shell".into(),
+                command_type: "script".into(),
+                target: "echo ok".into(),
+                shell: Some("bash".into()),
+                keep_window: Some(true),
+                execution_policy: None,
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn custom_command_url_requires_http_scheme() {
+        let connection = Connection::open_in_memory().expect("open in-memory sqlite");
+        initialize_schema(&connection).expect("initialize schema");
+        let storage = Storage {
+            database_path: PathBuf::from("memory"),
+            connection,
+        };
+
+        // 非 http/https 的 url（含协议 URI）被拒绝。
+        assert!(storage
+            .upsert_custom_command(CustomCommandInput {
+                id: None,
+                name: "Settings".into(),
+                command_type: "url".into(),
+                target: "ms-settings:".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
+            })
+            .is_err());
+        assert!(storage
+            .upsert_custom_command(CustomCommandInput {
+                id: None,
+                name: "Mail".into(),
+                command_type: "url".into(),
+                target: "mailto:a@b.com".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
+            })
+            .is_err());
+        // http/https 正常通过。
+        assert!(storage
+            .upsert_custom_command(CustomCommandInput {
+                id: None,
+                name: "Docs".into(),
+                command_type: "url".into(),
+                target: "http://example.com".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
+            })
+            .is_ok());
+    }
+
+    #[test]
+    fn custom_command_program_rejects_control_chars_but_accepts_quoted_and_nonexistent_paths() {
+        let connection = Connection::open_in_memory().expect("open in-memory sqlite");
+        initialize_schema(&connection).expect("initialize schema");
+        let storage = Storage {
+            database_path: PathBuf::from("memory"),
+            connection,
+        };
+
+        // 含控制字符（如换行）被拒绝；&/%var% 等普通字符不再被拒绝——根防线在启动链路。
+        assert!(storage
+            .upsert_custom_command(CustomCommandInput {
+                id: None,
+                name: "Newline".into(),
+                command_type: "program".into(),
+                target: "C:\\App\\app.exe\n--flag".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
+            })
+            .is_err());
+
+        // 带空格 + 外层引号的路径被接受（执行时归一化剥离引号）。
+        assert!(storage
+            .upsert_custom_command(CustomCommandInput {
+                id: None,
+                name: "Quoted".into(),
+                command_type: "program".into(),
+                target: "\"C:\\Program Files\\App\\app.exe\" --flag value".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
+            })
+            .is_ok());
+
+        // 不存在的本地路径仍被接受（不查存在性，避免换机器导入误伤）。
+        assert!(storage
+            .upsert_custom_command(CustomCommandInput {
+                id: None,
+                name: "Missing".into(),
+                command_type: "file".into(),
+                target: "D:\\not\\installed\\yet\\tool.exe".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
+            })
+            .is_ok());
+
+        // 含 & 与 %var% 的合法 program target 不再被校验层拒绝。
+        assert!(storage
+            .upsert_custom_command(CustomCommandInput {
+                id: None,
+                name: "Ampersand".into(),
+                command_type: "program".into(),
+                target: "C:\\Tools\\R&D\\%APPDATA%.exe".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
+            })
+            .is_ok());
     }
 
     #[test]
@@ -4157,6 +4738,9 @@ mod tests {
                 name: "Docs".into(),
                 command_type: "url".into(),
                 target: "https://example.com".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
             })
             .expect("create command");
 
@@ -4166,6 +4750,9 @@ mod tests {
                 name: "docs".into(),
                 command_type: "url".into(),
                 target: "https://example.org".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
             })
             .is_err());
     }
@@ -4291,6 +4878,44 @@ mod tests {
             .list_selection_marks()
             .expect("list marks")
             .is_empty());
+    }
+
+    #[test]
+    fn selection_mark_update_preserves_identity_and_usage_metadata() {
+        let connection = Connection::open_in_memory().expect("open in-memory sqlite");
+        initialize_schema(&connection).expect("initialize schema");
+        let storage = Storage {
+            database_path: PathBuf::from("memory"),
+            connection,
+        };
+
+        let created = storage
+            .save_selection_mark(SelectionMarkInput {
+                text: "original".into(),
+                source_app: Some("Editor".into()),
+            })
+            .expect("create mark");
+        storage
+            .mark_selection_mark_used(&created.id)
+            .expect("mark used");
+        let used = storage
+            .get_selection_mark(&created.id)
+            .expect("get used mark")
+            .expect("mark exists");
+
+        let updated = storage
+            .update_selection_mark(SelectionMarkUpdateInput {
+                id: created.id.clone(),
+                text: "  updated text  ".into(),
+            })
+            .expect("update mark");
+
+        assert_eq!(updated.id, created.id);
+        assert_eq!(updated.text, "updated text");
+        assert_eq!(updated.source_app, Some("Editor".into()));
+        assert_eq!(updated.created_at, created.created_at);
+        assert_eq!(updated.last_used_at, used.last_used_at);
+        assert_eq!(updated.use_count, 1);
     }
 
     #[test]
@@ -4590,6 +5215,9 @@ mod tests {
                 name: "Docs".into(),
                 command_type: "url".into(),
                 target: "https://example.com".into(),
+                shell: None,
+                keep_window: None,
+                execution_policy: None,
             })
             .expect("create command");
         let phrase = storage
@@ -4720,7 +5348,7 @@ mod tests {
             })
             .expect("create exclusion rule");
 
-        assert_eq!(created.match_type, "path_pattern");
+        assert_eq!(created.match_type, "glob");
         assert_eq!(
             storage
                 .list_exclusion_rules()
@@ -4732,11 +5360,12 @@ mod tests {
         let updated = storage
             .upsert_exclusion_rule(ExclusionRuleInput {
                 id: Some(created.id.clone()),
-                match_type: "result_id".into(),
+                match_type: "id".into(),
                 pattern: "app:notepad".into(),
             })
             .expect("update exclusion rule");
 
+        assert_eq!(updated.match_type, "id");
         assert_eq!(updated.pattern, "app:notepad");
         assert!(storage
             .delete_exclusion_rule(&created.id)
@@ -4745,6 +5374,71 @@ mod tests {
             .list_exclusion_rules()
             .expect("list exclusion rules")
             .is_empty());
+    }
+
+    #[test]
+    fn legacy_exclusion_rows_normalize_and_block_duplicate_new_rules() {
+        let connection = Connection::open_in_memory().expect("open in-memory sqlite");
+        initialize_schema(&connection).expect("initialize schema");
+        let storage = Storage {
+            database_path: PathBuf::from("memory"),
+            connection,
+        };
+
+        storage
+            .connection
+            .execute(
+                "INSERT INTO exclusion_rules (id, match_type, pattern)
+                 VALUES (?1, ?2, ?3), (?4, ?5, ?6), (?7, ?8, ?9)",
+                params![
+                    "legacy-id",
+                    "result_id",
+                    "app:notepad",
+                    "legacy-prefix",
+                    "path_pattern",
+                    r"C:\Temp",
+                    "legacy-glob",
+                    "path_pattern",
+                    r"C:\Temp\*.log"
+                ],
+            )
+            .expect("insert legacy rows");
+
+        let rules = storage
+            .list_exclusion_rules()
+            .expect("list exclusion rules");
+        let match_type_for = |id: &str| {
+            rules
+                .iter()
+                .find(|rule| rule.id == id)
+                .map(|rule| rule.match_type.as_str())
+        };
+
+        assert_eq!(match_type_for("legacy-id"), Some("id"));
+        assert_eq!(match_type_for("legacy-prefix"), Some("prefix"));
+        assert_eq!(match_type_for("legacy-glob"), Some("glob"));
+
+        assert!(storage
+            .upsert_exclusion_rule(ExclusionRuleInput {
+                id: None,
+                match_type: "id".into(),
+                pattern: "app:notepad".into(),
+            })
+            .is_err());
+        assert!(storage
+            .upsert_exclusion_rule(ExclusionRuleInput {
+                id: None,
+                match_type: "prefix".into(),
+                pattern: r"C:\Temp".into(),
+            })
+            .is_err());
+        assert!(storage
+            .upsert_exclusion_rule(ExclusionRuleInput {
+                id: None,
+                match_type: "glob".into(),
+                pattern: r"C:\Temp\*.log".into(),
+            })
+            .is_err());
     }
 
     #[test]
@@ -4766,7 +5460,7 @@ mod tests {
         assert!(storage
             .upsert_exclusion_rule(ExclusionRuleInput {
                 id: None,
-                match_type: "result_id".into(),
+                match_type: "id".into(),
                 pattern: "".into(),
             })
             .is_err());
@@ -4774,7 +5468,7 @@ mod tests {
         storage
             .upsert_exclusion_rule(ExclusionRuleInput {
                 id: None,
-                match_type: "result_id".into(),
+                match_type: "id".into(),
                 pattern: "app:notepad".into(),
             })
             .expect("create exclusion rule");

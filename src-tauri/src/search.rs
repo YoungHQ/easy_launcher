@@ -1,9 +1,9 @@
-use crate::apps::scan_apps;
+use crate::apps::{scan_apps, SearchableAppEntry};
 use crate::everything::{
     detect_everything_status, search_everything_http, try_search_everything_ipc, EverythingStatus,
 };
 use crate::file_metadata::{read_file_metadata, FileMetadata};
-use crate::pinyin_search::{pinyin_match_score, pinyin_matches};
+use crate::pinyin_search::{pinyin_index_matches, pinyin_match_score, pinyin_matches};
 use crate::storage::{
     CustomCommand, ExclusionRule, Phrase, RecentItem, ResultAlias, SelectionMark, Todo,
     WebSearchTemplate,
@@ -701,7 +701,7 @@ impl QuickEntryCategory {
     fn from_key(key: &str) -> Option<Self> {
         match key {
             "cmd" => Some(Self::Cmd),
-            "phrase" => Some(Self::Phrase),
+            "text" | "phrase" => Some(Self::Phrase),
             "mark" => Some(Self::Mark),
             "todo" => Some(Self::Todo),
             "web" => Some(Self::Web),
@@ -715,7 +715,7 @@ impl QuickEntryCategory {
     fn key(self) -> &'static str {
         match self {
             Self::Cmd => "cmd",
-            Self::Phrase => "phrase",
+            Self::Phrase => "text",
             Self::Mark => "mark",
             Self::Todo => "todo",
             Self::Web => "web",
@@ -1030,7 +1030,7 @@ fn action_keyword_sources(keyword: &str) -> Option<HashSet<SearchSource>> {
             [SearchSource::System].into_iter().collect()
         }
         "calc" | "calculator" => [SearchSource::Calculator].into_iter().collect(),
-        "phrase" | "phrases" | "snippet" | "snippets" => {
+        "text" | "phrase" | "phrases" | "snippet" | "snippets" => {
             [SearchSource::Phrase].into_iter().collect()
         }
         "ai" | "gpt" => [SearchSource::Ai].into_iter().collect(),
@@ -1139,32 +1139,40 @@ impl SearchProvider for AppProvider {
     }
 
     fn search(&self, query: &str, context: &SearchContext<'_>) -> Vec<SearchResult> {
+        // query 在此前已被 normalize_query（trim + lowercase）。预把 query 紧凑化一次，
+        // 供 compact_matches 复用，避免每个 app 重复计算。
+        let compact_query_value = compact_query(query);
         scan_apps()
-            .into_iter()
+            .iter()
             .filter(|app| {
-                matches_search_text(query, &app.name, &app.path)
-                    || app.aliases.iter().any(|alias| matches_alias(query, alias))
+                app_entry_matches(query, compact_query_value.as_deref(), app)
+                    || app
+                        .entry
+                        .aliases
+                        .iter()
+                        .any(|alias| matches_alias(query, alias))
             })
             .map(|app| {
                 let recent_score = context
                     .recent_scores
-                    .and_then(|scores| scores.get(&app.id))
+                    .and_then(|scores| scores.get(&app.entry.id))
                     .copied()
                     .unwrap_or(0.0);
                 let alias_score = app
+                    .entry
                     .aliases
                     .iter()
                     .map(|alias| alias_match_score(query, alias))
                     .fold(0.0, f32::max);
 
                 SearchResult {
-                    score: 0.5 + app_source_boost(&app.source) + alias_score + recent_score,
-                    id: app.id,
-                    title: app.name,
-                    subtitle: app.path,
+                    score: 0.5 + app_source_boost(&app.entry.source) + alias_score + recent_score,
+                    id: app.entry.id.clone(),
+                    title: app.entry.name.clone(),
+                    subtitle: app.entry.path.clone(),
                     kind: ResultKind::App,
                     action: ActionKind::LaunchApp,
-                    source: app.source,
+                    source: app.entry.source.clone(),
                     shortcut: Some("Enter".into()),
                     file_metadata: None,
                     icon_path: None,
@@ -1172,6 +1180,32 @@ impl SearchProvider for AppProvider {
             })
             .collect()
     }
+}
+
+/// 用预计算字段复刻 [`matches_search_text`] 的过滤判定，逐条等价、无行为差异。
+/// `query` 已 normalize（小写、trim）；`compact_query_value` 是 `compact_query(query)`
+/// 的结果（调用方算一次复用）。
+fn app_entry_matches(
+    query: &str,
+    compact_query_value: Option<&str>,
+    app: &SearchableAppEntry,
+) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+
+    app.name_lower.contains(query)
+        || app.path_lower.contains(query)
+        || multi_word_match_score(query, &app.name_lower).is_some()
+        // compact_matches(query, name)：query 与 name 各紧凑化后包含判定。
+        || matches!(
+            (compact_query_value, app.name_compact.as_deref()),
+            (Some(q), Some(name)) if name.contains(q)
+        )
+        // fuzzy_match(query, name)：对 name 的小写形式做有序字符匹配。
+        || ordered_char_score(query, &app.name_lower).is_some()
+        || pinyin_index_matches(query, &app.name_pinyin)
+        || pinyin_index_matches(query, &app.path_pinyin)
 }
 
 pub struct BuiltinProvider;
@@ -2366,7 +2400,33 @@ fn is_result_excluded(result: &SearchResult, rules: &[ExclusionRule]) -> bool {
     }
 
     rules.iter().any(|rule| match rule.match_type.as_str() {
-        "result_id" => rule.pattern.eq_ignore_ascii_case(&result.id),
+        "id" | "result_id" => rule.pattern.eq_ignore_ascii_case(&result.id),
+        "prefix" => {
+            let pattern = normalize_path_match_text(&rule.pattern);
+            let subtitle = normalize_path_match_text(&result.subtitle);
+            let metadata_path = result
+                .file_metadata
+                .as_ref()
+                .map(|metadata| normalize_path_match_text(&metadata.full_path));
+
+            path_prefix_matches(&pattern, &subtitle)
+                || metadata_path
+                    .as_deref()
+                    .is_some_and(|path| path_prefix_matches(&pattern, path))
+        }
+        "glob" => {
+            let pattern = normalize_path_match_text(&rule.pattern);
+            let subtitle = normalize_path_match_text(&result.subtitle);
+            let metadata_path = result
+                .file_metadata
+                .as_ref()
+                .map(|metadata| normalize_path_match_text(&metadata.full_path));
+
+            wildcard_match(&pattern, &subtitle)
+                || metadata_path
+                    .as_deref()
+                    .is_some_and(|path| wildcard_match(&pattern, path))
+        }
         "path_pattern" => {
             let pattern = normalize_path_match_text(&rule.pattern);
             let subtitle = normalize_path_match_text(&result.subtitle);
@@ -2375,10 +2435,17 @@ fn is_result_excluded(result: &SearchResult, rules: &[ExclusionRule]) -> bool {
                 .as_ref()
                 .map(|metadata| normalize_path_match_text(&metadata.full_path));
 
-            path_pattern_matches(&pattern, &subtitle)
-                || metadata_path
-                    .as_deref()
-                    .is_some_and(|path| path_pattern_matches(&pattern, path))
+            if pattern.contains(['*', '?']) {
+                wildcard_match(&pattern, &subtitle)
+                    || metadata_path
+                        .as_deref()
+                        .is_some_and(|path| wildcard_match(&pattern, path))
+            } else {
+                path_prefix_matches(&pattern, &subtitle)
+                    || metadata_path
+                        .as_deref()
+                        .is_some_and(|path| path_prefix_matches(&pattern, path))
+            }
         }
         _ => false,
     })
@@ -2388,28 +2455,38 @@ fn normalize_path_match_text(value: &str) -> String {
     value.trim().replace('/', "\\").to_lowercase()
 }
 
-fn path_pattern_matches(pattern: &str, path: &str) -> bool {
-    if pattern.contains(['*', '?']) {
-        wildcard_match(pattern, path)
-    } else {
-        path.contains(pattern)
+fn path_prefix_matches(pattern: &str, path: &str) -> bool {
+    let pattern = pattern.trim_end_matches('\\');
+    if pattern.is_empty() {
+        return false;
     }
+
+    path == pattern || path.starts_with(&format!("{pattern}\\"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WildcardToken {
+    AnySequence,
+    AnyChar,
+    Literal(char),
 }
 
 fn wildcard_match(pattern: &str, text: &str) -> bool {
-    let pattern = pattern.as_bytes();
-    let text = text.as_bytes();
+    let pattern = wildcard_tokens(pattern);
+    let text = text.chars().collect::<Vec<_>>();
     let (mut pattern_index, mut text_index) = (0, 0);
     let mut star_index = None;
     let mut star_text_index = 0;
 
     while text_index < text.len() {
         if pattern_index < pattern.len()
-            && (pattern[pattern_index] == b'?' || pattern[pattern_index] == text[text_index])
+            && wildcard_token_matches(pattern[pattern_index], text[text_index])
         {
             pattern_index += 1;
             text_index += 1;
-        } else if pattern_index < pattern.len() && pattern[pattern_index] == b'*' {
+        } else if pattern_index < pattern.len()
+            && pattern[pattern_index] == WildcardToken::AnySequence
+        {
             star_index = Some(pattern_index);
             pattern_index += 1;
             star_text_index = text_index;
@@ -2422,11 +2499,43 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
         }
     }
 
-    while pattern_index < pattern.len() && pattern[pattern_index] == b'*' {
+    while pattern_index < pattern.len() && pattern[pattern_index] == WildcardToken::AnySequence {
         pattern_index += 1;
     }
 
     pattern_index == pattern.len()
+}
+
+fn wildcard_tokens(pattern: &str) -> Vec<WildcardToken> {
+    let chars = pattern.chars().collect::<Vec<_>>();
+    let mut tokens = Vec::with_capacity(chars.len());
+    let mut index = 0;
+    while index < chars.len() {
+        if chars.get(index) == Some(&'[')
+            && chars.get(index + 2) == Some(&']')
+            && matches!(chars.get(index + 1), Some('*' | '?'))
+        {
+            tokens.push(WildcardToken::Literal(chars[index + 1]));
+            index += 3;
+            continue;
+        }
+
+        tokens.push(match chars[index] {
+            '*' => WildcardToken::AnySequence,
+            '?' => WildcardToken::AnyChar,
+            character => WildcardToken::Literal(character),
+        });
+        index += 1;
+    }
+    tokens
+}
+
+fn wildcard_token_matches(token: WildcardToken, character: char) -> bool {
+    match token {
+        WildcardToken::AnySequence => false,
+        WildcardToken::AnyChar => true,
+        WildcardToken::Literal(literal) => literal == character,
+    }
 }
 
 pub fn fuzzy_match(query: &str, text: &str) -> bool {
@@ -3076,6 +3185,65 @@ impl<'a> CalculatorParser<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps::{AppEntry, SearchableAppEntry};
+
+    #[test]
+    fn app_entry_matches_is_equivalent_to_matches_search_text() {
+        // 预计算过滤路径必须与原 matches_search_text + matches_alias OR 链逐条等价。
+        // 覆盖：英文前缀、子串、紧凑匹配、有序字符模糊、拼音全拼/首字母、路径命中、
+        // 别名命中、空查询、不匹配。
+        let apps = [
+            AppEntry {
+                id: "app:vscode".into(),
+                name: "Visual Studio Code".into(),
+                path: r"C:\Apps\Code.exe".into(),
+                source: "开始菜单".into(),
+                aliases: vec!["vscode".into(), "vsc".into(), "code".into()],
+            },
+            AppEntry {
+                id: "app:notepad".into(),
+                name: "记事本".into(),
+                path: r"C:\Windows\notepad.exe".into(),
+                source: "开始菜单".into(),
+                aliases: vec!["jishiben".into()],
+            },
+            AppEntry {
+                id: "app:wechat".into(),
+                name: "微信".into(),
+                path: r"C:\Program Files\Tencent\WeChat\WeChat.exe".into(),
+                source: "桌面".into(),
+                aliases: vec!["weixin".into(), "wechat".into()],
+            },
+        ];
+
+        let queries = [
+            "", "vis", "studio", "code", "vsc", "vscode", "vscd", "notepad", "jsb", "jishiben",
+            "记事", "wechat", "weixin", "wx", "tencent", "wc", "zzz", "c o d e", "code.exe",
+        ];
+
+        for app in &apps {
+            let searchable = SearchableAppEntry::from_entry(app.clone());
+            for raw_query in queries {
+                let query = raw_query.trim().to_lowercase();
+                let compact = compact_query(&query);
+
+                let expected = matches_search_text(&query, &app.name, &app.path)
+                    || app.aliases.iter().any(|alias| matches_alias(&query, alias));
+                let actual = app_entry_matches(&query, compact.as_deref(), &searchable)
+                    || searchable
+                        .entry
+                        .aliases
+                        .iter()
+                        .any(|alias| matches_alias(&query, alias));
+
+                assert_eq!(
+                    expected, actual,
+                    "mismatch for query {query:?} on app {:?}",
+                    app.id
+                );
+            }
+        }
+    }
 
     #[test]
     fn dedupes_results_by_kind_and_subtitle() {
@@ -3158,14 +3326,14 @@ mod tests {
         let rules = vec![
             ExclusionRule {
                 id: "rule:app".into(),
-                match_type: "result_id".into(),
+                match_type: "id".into(),
                 pattern: "APP:NOTEPAD".into(),
                 created_at: "2026-06-01T00:00:00.000Z".into(),
                 updated_at: "2026-06-01T00:00:00.000Z".into(),
             },
             ExclusionRule {
                 id: "rule:path".into(),
-                match_type: "path_pattern".into(),
+                match_type: "glob".into(),
                 pattern: r"C:\Temp\*".into(),
                 created_at: "2026-06-01T00:00:00.000Z".into(),
                 updated_at: "2026-06-01T00:00:00.000Z".into(),
@@ -3196,7 +3364,7 @@ mod tests {
     }
 
     #[test]
-    fn path_pattern_without_wildcards_matches_substring() {
+    fn prefix_exclusion_matches_directory_boundary() {
         let result = SearchResult {
             id: "file:notes".into(),
             title: "notes.txt".into(),
@@ -3211,13 +3379,77 @@ mod tests {
         };
         let rules = vec![ExclusionRule {
             id: "rule:path".into(),
-            match_type: "path_pattern".into(),
-            pattern: "/downloads/".into(),
+            match_type: "prefix".into(),
+            pattern: r"C:\Users\Alice\Downloads".into(),
             created_at: "2026-06-01T00:00:00.000Z".into(),
             updated_at: "2026-06-01T00:00:00.000Z".into(),
         }];
 
         assert!(is_result_excluded(&result, &rules));
+
+        let near_match_rules = vec![ExclusionRule {
+            id: "rule:path".into(),
+            match_type: "prefix".into(),
+            pattern: r"C:\Users\Alice\Down".into(),
+            created_at: "2026-06-01T00:00:00.000Z".into(),
+            updated_at: "2026-06-01T00:00:00.000Z".into(),
+        }];
+
+        assert!(!is_result_excluded(&result, &near_match_rules));
+    }
+
+    #[test]
+    fn legacy_path_pattern_is_mapped_to_prefix_or_glob() {
+        let result = SearchResult {
+            id: "file:notes".into(),
+            title: "notes.txt".into(),
+            subtitle: r"C:\Users\Alice\Downloads\notes.txt".into(),
+            kind: ResultKind::File,
+            action: ActionKind::OpenFile,
+            source: "测试文件".into(),
+            score: 0.4,
+            shortcut: None,
+            file_metadata: None,
+            icon_path: None,
+        };
+
+        let prefix_rule = ExclusionRule {
+            id: "rule:prefix".into(),
+            match_type: "path_pattern".into(),
+            pattern: r"C:\Users\Alice\Downloads".into(),
+            created_at: "2026-06-01T00:00:00.000Z".into(),
+            updated_at: "2026-06-01T00:00:00.000Z".into(),
+        };
+        let glob_rule = ExclusionRule {
+            id: "rule:glob".into(),
+            match_type: "path_pattern".into(),
+            pattern: r"C:\Users\*\Downloads\*.txt".into(),
+            created_at: "2026-06-01T00:00:00.000Z".into(),
+            updated_at: "2026-06-01T00:00:00.000Z".into(),
+        };
+
+        assert!(is_result_excluded(&result, &[prefix_rule]));
+        assert!(is_result_excluded(&result, &[glob_rule]));
+    }
+
+    #[test]
+    fn glob_exclusion_supports_escaped_literal_wildcards() {
+        assert!(wildcard_match(
+            r"c:\temp\file[?]name\*",
+            r"c:\temp\file?name\note.txt"
+        ));
+        assert!(!wildcard_match(
+            r"c:\temp\file[?]name\*",
+            r"c:\temp\filexname\note.txt"
+        ));
+        assert!(wildcard_match(
+            r"c:\temp\literal[*]\*",
+            r"c:\temp\literal*\child.txt"
+        ));
+        assert!(!wildcard_match(
+            r"c:\temp\literal[*]\*",
+            r"c:\temp\literalx\child.txt"
+        ));
     }
 
     #[test]
@@ -3767,6 +3999,9 @@ mod tests {
             name: name.into(),
             command_type: command_type.into(),
             target: target.into(),
+            shell: None,
+            keep_window: None,
+            execution_policy: None,
             created_at: "2026-06-01T00:00:00.000Z".into(),
             updated_at: "2026-06-01T00:00:00.000Z".into(),
         }
@@ -3862,7 +4097,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 "quick-entry-category:cmd",
-                "quick-entry-category:phrase",
+                "quick-entry-category:text",
                 "quick-entry-category:web",
                 "quick-entry-category:tools",
                 "quick-entry-category:recent-apps",
@@ -5179,6 +5414,9 @@ mod tests {
             name: "项目文档".into(),
             command_type: "url".into(),
             target: "https://example.com/docs".into(),
+            shell: None,
+            keep_window: None,
+            execution_policy: None,
             created_at: "2026-01-01T00:00:00.000Z".into(),
             updated_at: "2026-01-01T00:00:00.000Z".into(),
         }];
@@ -5462,6 +5700,9 @@ mod tests {
             name: "项目文档".into(),
             command_type: "url".into(),
             target: "https://example.com/docs".into(),
+            shell: None,
+            keep_window: None,
+            execution_policy: None,
             created_at: "2026-01-01T00:00:00.000Z".into(),
             updated_at: "2026-01-01T00:00:00.000Z".into(),
         }];
@@ -5526,6 +5767,9 @@ mod tests {
             name: "项目文档".into(),
             command_type: "url".into(),
             target: "https://example.com/docs".into(),
+            shell: None,
+            keep_window: None,
+            execution_policy: None,
             created_at: "2026-01-01T00:00:00.000Z".into(),
             updated_at: "2026-01-01T00:00:00.000Z".into(),
         }];

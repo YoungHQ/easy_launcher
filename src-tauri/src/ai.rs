@@ -1061,7 +1061,7 @@ mod tests {
         let assistant = AiAssistant {
             id: "assistant".into(),
             name: "Assistant".into(),
-            icon: "AI".into(),
+            icon: "ai".into(),
             description: "".into(),
             model_profile_id: profile.id.clone(),
             system_prompt: "".into(),
