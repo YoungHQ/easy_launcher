@@ -68,6 +68,16 @@ jobs:
           if (-not $files) {
             throw "No Windows bundles found for checksum generation."
           }
+          # GitHub replaces spaces in release asset names with dots. Normalize
+          # before hashing so release downloads and SHA256SUMS use the same names.
+          $files = foreach ($file in $files) {
+            $releaseName = $file.Name.Replace(" ", ".")
+            if ($releaseName -ne $file.Name) {
+              Rename-Item -LiteralPath $file.FullName -NewName $releaseName -PassThru -ErrorAction Stop
+            } else {
+              $file
+            }
+          }
           $checksums = $files |
             Sort-Object Name |
             ForEach-Object {
