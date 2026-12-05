@@ -20,6 +20,7 @@ type UseMainWindowAutoResizeOptions = {
   launcherRef: RefObject<HTMLElement | null>;
   launcherOpenRevision: number;
   appError: AppError | null;
+  contentLayoutKey?: string;
   resultCount: number;
   query: string;
   showSettings: boolean;
@@ -34,6 +35,7 @@ export function useMainWindowAutoResize({
   launcherRef,
   launcherOpenRevision,
   appError,
+  contentLayoutKey = "",
   resultCount,
   query,
   showSettings,
@@ -141,6 +143,7 @@ export function useMainWindowAutoResize({
     };
   }, [
     appError,
+    contentLayoutKey,
     launcherRef,
     launcherOpenRevision,
     query,

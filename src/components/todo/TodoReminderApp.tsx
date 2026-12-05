@@ -4,8 +4,8 @@ import { listen } from "@tauri-apps/api/event";
 import {
   normalizeLanguagePreference,
   resolveDisplayLanguage,
-  useDisplayTranslations,
-} from "../../i18n";
+} from "../../i18n/language";
+import { useDisplayTranslations } from "../../i18n/runtimeTranslations";
 import { errorMessage } from "../../utils/errorMessage";
 import { TODO_SNOOZE_MINUTES } from "../../constants/todo";
 import type { LanguageOption, Todo, TodoReminderPayload } from "../../types";

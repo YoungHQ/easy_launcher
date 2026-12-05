@@ -1,10 +1,12 @@
 // Selection capture and result execution commands
 // Extracted from lib.rs to reduce file size and improve maintainability
 
+use crate::commands::search_cmd::normalize_selection_query;
+use crate::search::{parse_action_keyword_query, SearchResult};
 use crate::{
-    capture_selected_text, hidden_command, launch_app, normalize_selection_query, open_url,
-    parse_action_keyword_query, run_custom_command, write_text_clipboard, ActionKind, SearchResult,
-    SelectionCaptureEvent, SelectionCaptureResult, SelectionCaptureStore, StorageState,
+    capture_selected_text, hidden_command, launch_app, open_url, run_custom_command,
+    write_text_clipboard, ActionKind, SelectionCaptureEvent, SelectionCaptureResult,
+    SelectionCaptureStore, StorageState,
 };
 use std::path::Path;
 use tauri::State;

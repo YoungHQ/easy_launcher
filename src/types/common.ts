@@ -1,6 +1,6 @@
 // 通用类型定义
 
-import type { LanguagePreference } from "../i18n";
+import type { LanguagePreference } from "../i18n/language";
 import type { SettingsSection, SettingsFocusTarget, ExclusionRule, ExclusionRuleDraft } from "./settings";
 import type { CustomCommand, CustomCommandDraft, Phrase, PhraseDraft, WebSearchTemplate, WebSearchTemplateDraft, WebSearchUrlTemplateCandidate, EverythingSearchOptions, SearchSourceSettings, SearchWeightSettings, PasswordOptions } from "./settings";
 import type { AiAssistantDraft, AiProviderDraft, CustomAiPromptTemplate, AiSelectionAction, AiAssistant, AiProvider, AiProviderModel, AiMessage } from "./ai";

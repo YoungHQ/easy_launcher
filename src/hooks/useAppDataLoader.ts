@@ -41,7 +41,7 @@ import {
   normalizeSlashBoardScopeSettings,
   parseSlashBoardScopeSettings,
 } from "../utils/slashBoardUtils";
-import { normalizeLanguagePreference } from "../i18n";
+import { normalizeLanguagePreference } from "../i18n/language";
 import type { SlashBoardScopeSetting } from "../types";
 
 type UseAppDataLoaderOptions = {

@@ -8,9 +8,9 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   normalizeLanguagePreference,
   resolveDisplayLanguage,
-  useDisplayTranslations,
-} from "./i18n";
-import type { LanguagePreference } from "./i18n";
+  type LanguagePreference,
+} from "./i18n/language";
+import { useDisplayTranslations } from "./i18n/runtimeTranslations";
 import { Markdown } from "./markdown";
 import { ErrorNotice } from "./components/common/ErrorNotice";
 import { ToggleButton } from "./components/common/ToggleButton";
@@ -177,6 +177,7 @@ import {
 } from "./utils/shortcutUtils";
 import {
   todoPresetOption,
+  todoListEmptyMessage,
 } from "./utils/todoUtils";
 import {
   isCarryInCandidate,
@@ -905,19 +906,6 @@ function MainApp() {
     () => slashBoardResults[Math.min(selectedIndex, Math.max(slashBoardResults.length - 1, 0))],
     [selectedIndex, slashBoardResults],
   );
-  useMainWindowAutoResize({
-    launcherRef,
-    launcherOpenRevision,
-    appError,
-    resultCount: displayResults.length,
-    query,
-    showSettings,
-    slashBoardActive,
-    slashBoardResultCount: slashBoardResults.length,
-    slashBoardScope,
-    visibleSlashBoardScopeCount: visibleSlashBoardScopes.length,
-    viewMode,
-  });
   const {
     todoDraft,
     setTodoDraft,
@@ -942,7 +930,24 @@ function MainApp() {
     clearError,
     focusSearchInput,
   });
+  useMainWindowAutoResize({
+    launcherRef,
+    launcherOpenRevision,
+    appError,
+    contentLayoutKey: todoDraft
+      ? `todo:${todoDraft.preset}:${todoDraft.notice ?? ""}:${todoDraft.saving}`
+      : "",
+    resultCount: displayResults.length,
+    query,
+    showSettings,
+    slashBoardActive,
+    slashBoardResultCount: slashBoardResults.length,
+    slashBoardScope,
+    visibleSlashBoardScopeCount: visibleSlashBoardScopes.length,
+    viewMode,
+  });
   const visibleResultCount = slashBoardActive ? slashBoardResults.length : displayResults.length;
+  const resultEmptyMessage = todoListEmptyMessage(query, toolMenuAlias) ?? "没有结果";
   const selectedAiAssistant =
     aiAssistants.find((assistant) => assistant.id === selectedAiAssistantId) ?? aiAssistants[0];
   const selectedAiConversation =
@@ -4401,7 +4406,7 @@ function MainApp() {
               );
             })}
 
-            {displayResults.length === 0 ? <div className="emptyState">没有结果</div> : null}
+            {displayResults.length === 0 ? <div className="emptyState">{resultEmptyMessage}</div> : null}
           </div>
         ) : null}
       </section>

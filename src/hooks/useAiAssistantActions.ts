@@ -10,7 +10,7 @@ import type {
   CustomAiPromptTemplate,
   ErrorScope,
 } from "../types";
-import type { DisplayLanguage } from "../i18n";
+import type { DisplayLanguage } from "../i18n/language";
 import {
   CUSTOM_AI_PROMPT_TEMPLATES_SETTING_KEY,
   CUSTOM_AI_PROMPT_TEMPLATE_LIMIT,

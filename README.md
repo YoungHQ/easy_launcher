@@ -74,7 +74,13 @@ npm run tauri -- build
 
 推送到 `main` 后，GitHub Actions 会自动运行 `Windows Build` workflow，在 Windows runner 上完成前端构建、Rust 测试和 Tauri 打包。构建完成后，可以在对应 workflow run 的 Artifacts 中下载 `easy-launcher-windows`，其中包含生成的 Windows 安装包。
 
-发布版本时，推送 `v*` 标签或发布 GitHub Release 后，同一个 workflow 会尝试把生成的安装包上传到该 Release。
+发布版本时，推送 `v*` 标签或发布 GitHub Release 后，同一个 workflow 会尝试把生成的安装包上传到该 Release，并附带 `SHA256SUMS.txt` 供下载后核对。
+
+## 安装包签名
+
+当前公开 MSI/NSIS 安装包仍未签名。SignPath Foundation 路径对新项目预计不可作为当前签名方案；在接入其他可信代码签名方案前，Release 页面和 workflow artifact 中的 Windows 安装包可能显示未知发布者或 SmartScreen 安全提示。
+
+未签名阶段会随 Release 上传 `SHA256SUMS.txt`，用于核对下载文件是否与 GitHub Actions 产物一致。后续接入签名后，Release 产物会保留签名验证说明；普通代码签名用于确认发布者身份和产物完整性，但不保证立即消除 SmartScreen 提示，信誉仍需要随下载量积累。
 
 ## 本地数据和安全
 
@@ -99,7 +105,7 @@ npm run tauri -- build
 - Everything HTTP Server 需要用户手动在 Everything 中开启。
 - AI 功能需要用户自行配置可用的 OpenAI 兼容服务。
 - 划词取词通过模拟 `Ctrl+C` 实现，部分应用可能禁止复制或无法读取选中文本。
-- MSI 暂未签名，Windows 可能显示 SmartScreen 或安全提示。
+- MSI/NSIS 安装包暂未签名；Windows 可能显示未知发布者、SmartScreen 或安全提示。Release 会附带 `SHA256SUMS.txt` 供核对下载文件。
 
 ## 致谢
 

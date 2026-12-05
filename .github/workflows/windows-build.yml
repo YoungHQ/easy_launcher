@@ -54,6 +54,28 @@ jobs:
       - name: Build Tauri bundle
         run: npm run tauri -- build
 
+      - name: Generate SHA256 checksums
+        shell: pwsh
+        run: |
+          $bundleRoot = "src-tauri/target/release/bundle"
+          $bundleDirs = @("msi", "nsis") |
+            ForEach-Object { Join-Path $bundleRoot $_ } |
+            Where-Object { Test-Path -LiteralPath $_ }
+          $files = foreach ($dir in $bundleDirs) {
+            Get-ChildItem -LiteralPath $dir -File |
+              Where-Object { $_.Extension -in ".msi", ".exe" }
+          }
+          if (-not $files) {
+            throw "No Windows bundles found for checksum generation."
+          }
+          $checksums = $files |
+            Sort-Object Name |
+            ForEach-Object {
+              $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName
+              "$($hash.Hash.ToLowerInvariant())  $($_.Name)"
+            }
+          $checksums | Set-Content -Path (Join-Path $bundleRoot "SHA256SUMS.txt") -Encoding ascii
+
       - name: Upload Windows bundles
         uses: actions/upload-artifact@v6
         with:
@@ -61,6 +83,7 @@ jobs:
           path: |
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/SHA256SUMS.txt
           if-no-files-found: error
 
       - name: Upload bundles to GitHub Release
@@ -71,5 +94,6 @@ jobs:
           files: |
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/SHA256SUMS.txt
           fail_on_unmatched_files: false
           overwrite_files: true

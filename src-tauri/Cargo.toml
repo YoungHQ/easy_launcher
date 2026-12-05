@@ -1,6 +1,6 @@
 [package]
 name = "easy-launcher"
-version = "0.2.4"
+version = "0.2.5"
 description = "A Windows-first desktop launcher"
 authors = ["Easy Launcher Contributors"]
 edition = "2021"
@@ -33,4 +33,4 @@ pinyin = "0.11"
 [target.'cfg(windows)'.dependencies]
 willhook = "0.6.3"
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_GdiPlus", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

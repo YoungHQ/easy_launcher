@@ -147,7 +147,7 @@ const checks = [
     ],
   },
   {
-    files: ["src/App.tsx", "src/components/settings/ToolsSection.tsx", "src/hooks/useAppDataLoader.ts", "src/hooks/useToolSettingsActions.ts", "src/utils/equality.ts"],
+    files: ["src/App.tsx", "src/components/settings/SlashBoardSection.tsx", "src/hooks/useAppDataLoader.ts", "src/hooks/useToolSettingsActions.ts", "src/utils/equality.ts"],
     label: "slash board menu settings can hide and reorder scopes",
     patterns: [
       "slash.board.scopes",
@@ -302,7 +302,7 @@ const checks = [
     ],
   },
   {
-    files: ["src/App.tsx", "src/components/settings/shared/OrderControls.tsx", "src/components/settings/AiAssistantSection.tsx", "src/components/settings/ToolsSection.tsx", "src/components/settings/SelectionSection.tsx", "src/utils/navigationUtils.ts", "src/utils/orderNoticeUtils.ts"],
+    files: ["src/App.tsx", "src/components/settings/shared/OrderControls.tsx", "src/components/settings/AiAssistantSection.tsx", "src/components/settings/SlashBoardSection.tsx", "src/components/settings/SelectionSection.tsx", "src/utils/navigationUtils.ts", "src/utils/orderNoticeUtils.ts"],
     label: "settings shortcut plan H4 keeps drag, button, keyboard, and undoable ordering",
     patterns: [
       "function OrderControls",
@@ -384,7 +384,7 @@ const checks = [
     ],
   },
   {
-    file: "src-tauri/src/storage.rs",
+    files: ["src-tauri/src/storage/templates.rs", "src-tauri/src/storage/tests.rs"],
     label: "settings shortcut plan H6 keeps web search keyword uniqueness enforced in storage",
     patterns: [
       "pub fn upsert_web_search_template",
@@ -414,7 +414,7 @@ const checks = [
     ],
   },
   {
-    file: "src-tauri/src/storage.rs",
+    files: ["src-tauri/src/storage/validate.rs", "src-tauri/src/storage/tests.rs"],
     label: "settings shortcut plan H7 keeps exclusion rule legacy type normalization",
     patterns: [
       "fn normalize_exclusion_match_type",
@@ -427,7 +427,7 @@ const checks = [
     ],
   },
   {
-    file: "src-tauri/src/search.rs",
+    files: ["src-tauri/src/search/scoring.rs", "src-tauri/src/search/tests.rs"],
     label: "settings shortcut plan H7 keeps legacy exclusion matching and escaped glob behavior",
     patterns: [
       '"id" | "result_id" => rule.pattern.eq_ignore_ascii_case(&result.id)',
@@ -450,6 +450,19 @@ const checks = [
       '"matchType": "path_pattern"',
       'assert!(!json.contains("ai.api_key"));',
       "fn exportable_settings_include_templates_without_sensitive_or_machine_local_keys()",
+    ],
+  },
+  {
+    files: ["src-tauri/src/lib.rs", "src-tauri/src/commands/system_cmd.rs", "src-tauri/src/startup.rs", "src-tauri/src/startup/tests.rs"],
+    label: "startup settings read the registry and repair moved installs without overriding disabled or development state",
+    patterns: [
+      "startup::reconcile_startup_registration(&storage)",
+      "crate::startup::is_startup_enabled()",
+      "tauri::is_dev()",
+      "fn installed_app_repairs_old_debug_startup_path()",
+      "fn removed_startup_entry_is_not_recreated_from_stale_saved_preference()",
+      "fn development_toggles_cannot_enable_or_disable_installed_startup()",
+      "fn failed_toggle_does_not_persist_success()",
     ],
   },
 ];

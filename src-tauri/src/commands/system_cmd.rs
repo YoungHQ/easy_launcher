@@ -77,6 +77,9 @@ pub fn get_setting(
     key: String,
     storage: State<'_, StorageState>,
 ) -> Result<Option<String>, String> {
+    if key == "startup.enabled" {
+        return crate::startup::is_startup_enabled().map(|enabled| Some(enabled.to_string()));
+    }
     storage
         .lock()
         .map_err(|_| "无法读取设置".to_string())?
@@ -88,9 +91,14 @@ pub fn get_setting(
 pub fn set_setting(
     key: String,
     value: String,
+    app: AppHandle,
     storage: State<'_, StorageState>,
 ) -> Result<(), String> {
     let normalized_value = normalize_setting_value(&key, &value)?;
+    if key == "startup.enabled" {
+        let storage = storage.lock().map_err(|_| "无法写入设置".to_string())?;
+        return crate::startup::apply_startup_enabled(&app, &storage, normalized_value == "true");
+    }
     storage
         .lock()
         .map_err(|_| "无法写入设置".to_string())?
@@ -208,6 +216,12 @@ pub fn import_config(
             }
             let normalized_value = validate_import_setting(&key, &value)?;
             if key == "startup.enabled" {
+                // A development import must not overwrite the installed app's
+                // registration or fail halfway through the rest of the import.
+                if tauri::is_dev() {
+                    ignored_count += 1;
+                    continue;
+                }
                 crate::startup::apply_startup_enabled(
                     &app,
                     &storage,

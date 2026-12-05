@@ -4,8 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   normalizeLanguagePreference,
   resolveDisplayLanguage,
-  useDisplayTranslations,
-} from "../../i18n";
+} from "../../i18n/language";
+import { useDisplayTranslations } from "../../i18n/runtimeTranslations";
 import { errorMessage } from "../../utils/errorMessage";
 import {
   parseModelBindingValue,

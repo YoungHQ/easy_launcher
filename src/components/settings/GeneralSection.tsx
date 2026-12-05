@@ -1,5 +1,5 @@
 import React from "react";
-import type { LanguagePreference } from "../../i18n";
+import type { LanguagePreference } from "../../i18n/language";
 
 type LanguageOption = "system" | "zh-CN" | "en-US";
 

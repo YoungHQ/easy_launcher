@@ -50,16 +50,55 @@ export function parseTodoNewQuery(
   return null;
 }
 
+export function todoListEmptyMessage(query: string, toolMenuAlias: string): string | null {
+  const trimmed = query.trim();
+  const aliases = Array.from(new Set(["/", toolMenuAlias || "/"]));
+
+  for (const alias of aliases) {
+    const prefixMatch = trimmed.match(
+      new RegExp(`^${escapeRegExp(alias)}todo(?:\\s+|$)`, "i"),
+    );
+    if (!prefixMatch) {
+      continue;
+    }
+
+    const rest = trimmed.slice(prefixMatch[0].length).trim();
+    const [mode = "", ...filterParts] = rest.split(/\s+/).filter(Boolean);
+    const normalizedMode = mode.toLowerCase();
+    const hasFilter = filterParts.length > 0;
+
+    if (normalizedMode === "new") {
+      return null;
+    }
+    if (!normalizedMode) {
+      return "当前没有待办";
+    }
+    if (normalizedMode === "done") {
+      return hasFilter ? "没有匹配的已完成待办" : "当前没有已完成待办";
+    }
+    if (normalizedMode === "overdue") {
+      return hasFilter ? "没有匹配的逾期待办" : "当前没有逾期待办";
+    }
+    if (normalizedMode === "all") {
+      return hasFilter ? "没有匹配的待办" : "当前没有待办";
+    }
+    return "没有匹配的待办";
+  }
+
+  return null;
+}
+
 export function todoDraftFromContent(content: string): TodoNewDraft {
   const tokens = content.split(/\s+/).filter(Boolean);
   const trailingToken = tokens[tokens.length - 1] ?? "";
   const trailingTime = todoTimeFromTrailingToken(trailingToken);
   if (!trailingTime) {
+    const defaultCustomDate = defaultTodoCustomDate();
     return {
       text: content,
       preset: "custom",
-      customDate: "",
-      customTime: "",
+      customDate: localDateInputValue(defaultCustomDate),
+      customTime: localTimeInputValue(defaultCustomDate),
       hasReminderTime: false,
     };
   }
@@ -168,7 +207,7 @@ export function tonightPresetLabel(): string {
 }
 
 export function defaultTodoCustomDate(): Date {
-  const value = new Date(Date.now() + 60 * 60_000);
+  const value = new Date(Date.now() + 30 * 60_000);
   const remainder = value.getMinutes() % 5;
   if (remainder === 0) {
     value.setSeconds(0, 0);

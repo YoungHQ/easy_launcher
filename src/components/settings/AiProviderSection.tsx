@@ -7,7 +7,7 @@ import type {
   AiProviderTemplate,
 } from "../../types/ai";
 import type { NavMove } from "../../types/common";
-import type { DisplayLanguage } from "../../i18n";
+import type { DisplayLanguage } from "../../i18n/language";
 import type { SortableKeyboardMove } from "../../hooks/useSortableList";
 import {
   TemplatePickerActions,

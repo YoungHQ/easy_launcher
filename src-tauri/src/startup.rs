@@ -1,110 +1,132 @@
-//! 开机自启动：通过写入 `HKCU\...\Run` 注册表项控制。集中放在这里，使
-//! `lib.rs` 不必再夹带这组 Windows 注册表细节。
+//! Keep the current user's startup registration in sync with the installed app.
 
-use crate::process::hidden_command;
 use crate::storage::Storage;
 use tauri::AppHandle;
 
-const STARTUP_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-const STARTUP_VALUE_NAME: &str = "EasyLauncher";
+#[cfg(windows)]
+mod registry;
+#[cfg(test)]
+mod tests;
+
+const STARTUP_SETTING_KEY: &str = "startup.enabled";
+const DEVELOPMENT_STARTUP_ERROR: &str = "开发模式不能修改开机自启动，请在安装版中设置";
+
+trait StartupRegistration {
+    fn read_command(&self) -> Result<Option<String>, String>;
+    fn write_command(&self, command: Option<&str>) -> Result<(), String>;
+}
+
+fn save_enabled(storage: &Storage, enabled: bool) -> Result<(), String> {
+    let value = if enabled { "true" } else { "false" };
+    if storage
+        .get_setting(STARTUP_SETTING_KEY)
+        .map_err(|error| error.to_string())?
+        .as_deref()
+        != Some(value)
+    {
+        storage
+            .set_setting(STARTUP_SETTING_KEY, value)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn apply_with_registration(
+    storage: &Storage,
+    registration: &impl StartupRegistration,
+    is_development: bool,
+    enabled: bool,
+    command: &str,
+) -> Result<(), String> {
+    if is_development {
+        return Err(DEVELOPMENT_STARTUP_ERROR.into());
+    }
+    registration.write_command(enabled.then_some(command))?;
+    save_enabled(storage, enabled)
+}
+
+fn reconcile_with_registration(
+    storage: &Storage,
+    registration: &impl StartupRegistration,
+    is_development: bool,
+    command: &str,
+) -> Result<(), String> {
+    if is_development {
+        return Ok(());
+    }
+
+    let registered_command = registration.read_command()?;
+    if let Some(registered) = registered_command.as_deref() {
+        if !registered.eq_ignore_ascii_case(command) {
+            registration.write_command(Some(command))?;
+        }
+    }
+    // An absent Run entry means startup was disabled, even if the database is
+    // stale. Never recreate it merely because a saved preference is still true.
+    // Updating only our Run value also leaves Windows StartupApproved untouched.
+    save_enabled(storage, registered_command.is_some())
+}
+
+#[cfg(windows)]
+fn current_startup_command() -> Result<String, String> {
+    let executable =
+        std::env::current_exe().map_err(|error| format!("无法获取当前程序路径：{error}"))?;
+    let path = executable.to_str().ok_or("程序路径包含无效字符")?;
+    Ok(format!("\"{path}\""))
+}
+
+pub fn reconcile_startup_registration(storage: &Storage) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        // Packaged debug builds embed their frontend and are valid standalone
+        // apps. Check Tauri's actual mode, not debug_assertions or a folder name.
+        if tauri::is_dev() {
+            return Ok(());
+        }
+        reconcile_with_registration(
+            storage,
+            &registry::STARTUP_ENTRY,
+            false,
+            &current_startup_command()?,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = storage;
+        Ok(())
+    }
+}
+
+pub fn is_startup_enabled() -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        Ok(registry::STARTUP_ENTRY.read_command()?.is_some())
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(false)
+    }
+}
 
 pub fn apply_startup_enabled(
     app: &AppHandle,
     storage: &Storage,
     enabled: bool,
 ) -> Result<(), String> {
+    let _ = app;
     #[cfg(windows)]
     {
-        let exe_path =
-            std::env::current_exe().map_err(|error| format!("无法获取当前程序路径：{error}"))?;
-        if enabled {
-            run_startup_registry_command(&startup_registry_args(
-                true,
-                exe_path.to_string_lossy().as_ref(),
-            ))?;
-        } else {
-            let _ = run_startup_registry_command(&startup_registry_args(false, ""));
-        }
-
-        storage
-            .set_setting("startup.enabled", if enabled { "true" } else { "false" })
-            .map_err(|error| error.to_string())?;
-        let _ = app;
-        Ok(())
+        apply_with_registration(
+            storage,
+            &registry::STARTUP_ENTRY,
+            tauri::is_dev(),
+            enabled,
+            &current_startup_command()?,
+        )
     }
-
     #[cfg(not(windows))]
     {
-        let _ = app;
-        let _ = storage;
-        let _ = enabled;
+        let _ = (storage, enabled);
         Err("当前平台暂不支持开机自启动设置".into())
-    }
-}
-
-fn startup_registry_args(enabled: bool, exe_path: &str) -> Vec<String> {
-    if enabled {
-        vec![
-            "add".into(),
-            STARTUP_RUN_KEY.into(),
-            "/v".into(),
-            STARTUP_VALUE_NAME.into(),
-            "/t".into(),
-            "REG_SZ".into(),
-            "/d".into(),
-            format!("\"{exe_path}\""),
-            "/f".into(),
-        ]
-    } else {
-        vec![
-            "delete".into(),
-            STARTUP_RUN_KEY.into(),
-            "/v".into(),
-            STARTUP_VALUE_NAME.into(),
-            "/f".into(),
-        ]
-    }
-}
-
-#[cfg(windows)]
-fn run_startup_registry_command(args: &[String]) -> Result<(), String> {
-    let output = hidden_command("reg")
-        .args(args)
-        .output()
-        .map_err(|error| format!("执行注册表命令失败：{error}"))?;
-
-    if output.status.success() {
-        Ok(())
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let message = if stderr.is_empty() { stdout } else { stderr };
-        Err(format!("更新开机自启动失败：{message}"))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn startup_registry_add_args_quote_executable_path() {
-        let args = startup_registry_args(true, r"C:\Program Files\Easy Launcher\easy.exe");
-
-        assert_eq!(args[0], "add");
-        assert!(args.contains(&STARTUP_RUN_KEY.to_string()));
-        assert!(args.contains(&STARTUP_VALUE_NAME.to_string()));
-        assert!(args.contains(&r#""C:\Program Files\Easy Launcher\easy.exe""#.to_string()));
-        assert!(args.contains(&"/f".to_string()));
-    }
-
-    #[test]
-    fn startup_registry_delete_args_remove_run_value() {
-        let args = startup_registry_args(false, "");
-
-        assert_eq!(args[0], "delete");
-        assert!(args.contains(&STARTUP_RUN_KEY.to_string()));
-        assert!(args.contains(&STARTUP_VALUE_NAME.to_string()));
-        assert!(args.contains(&"/f".to_string()));
     }
 }
